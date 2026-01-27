@@ -1,0 +1,52 @@
+# CineMotion Pro - AI Video Generation Platform
+
+## Project Structure
+- /backend - Node.js Express API server
+- /frontend - React + Vite application
+
+## Tech Stack
+Backend:
+- Node.js + Express
+- Sharp (image processing)
+- Multer (file uploads)
+- APIs: Runway Gen-4, Claude AI
+
+Frontend:
+- React 18
+- Vite
+- Tailwind CSS v3
+- Lucide React (icons)
+
+## Key Features
+- AI-powered prompt generation (Claude Vision)
+- Video generation (Runway Gen-4 Turbo)
+- Real-time status polling
+- Built-in video player
+- Mobile-friendly downloads
+- 5s/10s duration support
+- 8 camera movements
+
+## Development Commands
+Backend: npm start (port 3001)
+Frontend: npm run dev (port 5173)
+
+## Code Style
+- Use functional React components
+- Async/await for promises
+- Descriptive variable names
+- Comments for complex logic
+- ES6+ syntax
+
+## Important Notes
+- Backend expects images in /uploads directory
+- API keys in .env (never commit)
+- CORS enabled for localhost:5173
+- Runway API limit: 1000 char prompts
+- Sharp auto-rotates images based on EXIF
+
+## When Making Changes
+- Always test both backend and frontend
+- Update prompts in both App.jsx (defaults) and server.js (Claude)
+- Maintain character count under 950 for prompts
+- Consider mobile responsiveness
+- Test file cleanup after downloads
