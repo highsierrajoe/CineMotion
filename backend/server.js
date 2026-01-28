@@ -75,8 +75,6 @@ async function generateVideoRunway(imageBase64, prompt, duration = 5) {
     console.log('Prompt truncated to:', finalPrompt.length);
   }
 
-  console.log('Image base64 length:', imageBase64.length);
-
   try {
     const response = await fetch('https://api.dev.runwayml.com/v1/image_to_video', {
       method: 'POST',
@@ -172,11 +170,10 @@ async function checkLumaStatus(generationId) {
 // API ENDPOINTS
 // ============================================================================
 
-// Convert image to base64
+// Convert image to base64, resized to 1280x720 (Runway image_to_video output)
 async function imageToBase64(filePath) {
-  // Resize image to max 1920x1080 and compress to JPEG
   const resizedBuffer = await sharp(filePath)
-    .resize(1920, 1080, {
+    .resize(1280, 720, {
       fit: 'inside',
       withoutEnlargement: true
     })

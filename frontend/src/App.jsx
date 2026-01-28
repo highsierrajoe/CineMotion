@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Camera, Upload, Trash2, Download, Film, Loader, CheckCircle, XCircle, Clock, RefreshCw, Edit3, Sparkles, Play, Pause, RotateCcw, Crop } from 'lucide-react';
+import { Camera, Upload, Trash2, Download, Film, Loader, CheckCircle, XCircle, Clock, RefreshCw, Edit3, Sparkles, Play, Pause, RotateCcw, Crop, Monitor } from 'lucide-react';
 
 const PhotoToVideoApp = () => {
   const [photos, setPhotos] = useState([]);
@@ -33,6 +33,7 @@ const PhotoToVideoApp = () => {
       preview: URL.createObjectURL(file),
       movement: 'dolly-forward',
       duration: 5,
+      resolution: '720p',
       status: 'idle',
       cropX: 0,
       cropY: 0,
@@ -49,6 +50,12 @@ const PhotoToVideoApp = () => {
   const updatePhotoDuration = (photoId, duration) => {
     setPhotos(prevPhotos => prevPhotos.map(photo =>
       photo.id === photoId ? { ...photo, duration } : photo
+    ));
+  };
+
+  const updatePhotoResolution = (photoId, resolution) => {
+    setPhotos(prevPhotos => prevPhotos.map(photo =>
+      photo.id === photoId ? { ...photo, resolution } : photo
     ));
   };
 
@@ -156,6 +163,7 @@ const PhotoToVideoApp = () => {
       formData.append('movement', photo.movement);
       formData.append('provider', 'runway');
       formData.append('duration', photo.duration.toString());
+      formData.append('resolution', photo.resolution || '720p');
 
       const response = await fetch(`${API_BASE_URL}/generate-video`, {
         method: 'POST',
@@ -209,6 +217,7 @@ const PhotoToVideoApp = () => {
       formData.append('movement', photo.movement);
       formData.append('provider', 'runway');
       formData.append('duration', photo.duration.toString());
+      formData.append('resolution', photo.resolution || '720p');
 
       const response = await fetch(`${API_BASE_URL}/regenerate-video`, {
         method: 'POST',
@@ -750,6 +759,29 @@ const PhotoToVideoApp = () => {
                         </div>
                       </div>
 
+                      {/* Resolution Selector */}
+                      <div className="mb-4">
+                        <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2">
+                          <Monitor className="w-4 h-4" />
+                          Output Resolution
+                        </label>
+                        <div className="flex gap-2">
+                          {['1080p', '720p', '360p'].map((res) => (
+                            <button
+                              key={res}
+                              onClick={() => updatePhotoResolution(photo.id, res)}
+                              disabled={photo.status === 'generating'}
+                              className={`flex-1 py-2 rounded-lg transition-all text-sm ${(photo.resolution || '720p') === res
+                                ? 'bg-blue-600 text-white'
+                                : 'bg-slate-700/50 text-slate-300 hover:bg-slate-700'
+                                } disabled:opacity-40`}
+                            >
+                              {res}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
                       {/* Camera Movement */}
                       <div className="mb-4">
                         <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-3">
@@ -868,6 +900,7 @@ const PhotoToVideoApp = () => {
               <div>✓ AI-powered prompt generation with Claude Vision</div>
               <div>✓ Editable prompts before generation</div>
               <div>✓ 5 or 10 second video durations</div>
+              <div>✓ 1080p, 720p, or 360p output resolution</div>
               <div>✓ 8 cinematic camera movements</div>
               <div>✓ Built-in video player with controls</div>
               <div>✓ Regenerate videos with modified prompts</div>
