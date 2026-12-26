@@ -9,7 +9,13 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from cinemotion.resolve_bridge import ResolveBridgeError
-from cinemotion.ui import _get_fusion, _get_resolve, _load_script_module, run_ui
+from cinemotion.ui import (
+    _get_fusion,
+    _get_resolve,
+    _load_script_module,
+    _scriptapp_with_pinghosts,
+    run_ui,
+)
 
 
 class FakeProject:
@@ -195,6 +201,144 @@ class UtilityScriptLaunchTests(unittest.TestCase):
                         delattr(builtins, name)
                 else:
                     setattr(builtins, name, value)
+
+
+class Resolve21MacosConnectionTests(unittest.TestCase):
+    def _lan_host_entry(self, ip="192.168.1.161", username="highsierra", hosts=None):
+        return {
+            "UserName": username,
+            "Platform": "macOS",
+            "Version": "21.2",
+            "Hosts": {1.0: "Resolve"} if hosts is None else hosts,
+            "HostName": "DESKTOP-16B366C.localdomain",
+            "IP": ip,
+        }
+
+    def test_get_resolve_uses_pinghosts_lan_ip_when_localhost_scriptapp_fails(self):
+        resolve = FakeResolve()
+        host_entry = self._lan_host_entry()
+
+        class LanBmd:
+            def __init__(self):
+                self.calls = []
+
+            def scriptapp(self, name, host=None):
+                self.calls.append((name, host))
+                if name == "Resolve" and host in (None, "localhost", "127.0.0.1"):
+                    return None
+                if name == "Resolve" and host == "192.168.1.161":
+                    return resolve
+                return None
+
+            def pinghosts(self):
+                return {1: host_entry}
+
+        bmd = LanBmd()
+
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None):
+            found = _get_resolve(bmd=bmd)
+
+        self.assertIs(found, resolve)
+        self.assertIn(("Resolve", None), bmd.calls)
+        self.assertIn(("Resolve", "192.168.1.161"), bmd.calls)
+        self.assertIs(_scriptapp_with_pinghosts(bmd, "Resolve"), resolve)
+
+    def test_get_fusion_uses_resolve_fusion_when_scriptapp_fusion_returns_none(self):
+        fusion = FakeFusion()
+
+        class ResolveWithFusion(FakeResolve):
+            def Fusion(self):
+                return fusion
+
+        resolve = ResolveWithFusion()
+
+        class FusionlessBmd:
+            def scriptapp(self, name, host=None):
+                return None
+
+            def pinghosts(self):
+                return {1: {"IP": "192.168.1.161", "Hosts": {1.0: "Resolve"}, "UserName": "highsierra"}}
+
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None):
+            found = _get_fusion(bmd=FusionlessBmd(), resolve=resolve)
+
+        self.assertIs(found, fusion)
+
+    def test_pinghosts_prefers_current_username_when_multiple_hosts_exist(self):
+        local_resolve = FakeResolve()
+        remote_resolve = FakeResolve()
+
+        class MultiHostBmd:
+            def __init__(self):
+                self.hosts_tried = []
+
+            def scriptapp(self, name, host=None):
+                if host is not None:
+                    self.hosts_tried.append(host)
+                if name == "Resolve" and host == "192.168.1.161":
+                    return local_resolve
+                if name == "Resolve" and host == "10.0.0.8":
+                    return remote_resolve
+                return None
+
+            def pinghosts(self):
+                return {
+                    1: {
+                        "UserName": "other-user",
+                        "Hosts": {1.0: "Resolve"},
+                        "HostName": "other-mac.local",
+                        "IP": "10.0.0.8",
+                    },
+                    2: {
+                        "UserName": "highsierra",
+                        "Hosts": {1.0: "Resolve"},
+                        "HostName": "DESKTOP-16B366C.localdomain",
+                        "IP": "192.168.1.161",
+                    },
+                }
+
+        bmd = MultiHostBmd()
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None), mock.patch(
+            "cinemotion.ui._current_username", return_value="highsierra"
+        ):
+            found = _get_resolve(bmd=bmd)
+
+        self.assertIs(found, local_resolve)
+        self.assertEqual(bmd.hosts_tried[0], "192.168.1.161")
+
+    def test_run_ui_connects_resolve_then_fusion_via_resolve_fusion(self):
+        fusion = FakeFusion()
+
+        class ResolveWithFusion(FakeResolve):
+            def Fusion(self):
+                return fusion
+
+        resolve = ResolveWithFusion()
+
+        class LanBmd:
+            def scriptapp(self, name, host=None):
+                if name == "Resolve" and host == "192.168.1.161":
+                    return resolve
+                return None
+
+            def pinghosts(self):
+                return {
+                    1: {
+                        "UserName": "highsierra",
+                        "Platform": "macOS",
+                        "Version": "21.2",
+                        "Hosts": {1.0: "Resolve"},
+                        "HostName": "DESKTOP-16B366C.localdomain",
+                        "IP": "192.168.1.161",
+                    }
+                }
+
+            def UIDispatcher(self, ui):
+                raise RuntimeError("opened-ui-via-pinghosts")
+
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "opened-ui-via-pinghosts"):
+                run_ui(bmd=LanBmd())
 
 
 if __name__ == "__main__":

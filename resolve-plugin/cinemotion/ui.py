@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import getpass
 import importlib.machinery
 import importlib.util
 import os
@@ -117,14 +118,99 @@ def _looks_like_fusion(obj):
     return obj is not None and getattr(obj, "UIManager", None) is not None
 
 
-def _scriptapp(module, name):
+def _scriptapp(module, name, host=None):
     getter = getattr(module, "scriptapp", None) if module is not None else None
     if not callable(getter):
         return None
     try:
-        return getter(name)
+        if host is None:
+            return getter(name)
+        return getter(name, host)
     except Exception:
         return None
+
+
+def _current_username():
+    try:
+        username = getpass.getuser()
+    except Exception:
+        username = None
+    if username:
+        return str(username)
+    return str(os.environ.get("USER") or os.environ.get("USERNAME") or "")
+
+
+def _pinghosts_entries(module):
+    ping = getattr(module, "pinghosts", None) if module is not None else None
+    if not callable(ping):
+        return []
+    try:
+        discovered = ping()
+    except Exception:
+        return []
+    if not discovered:
+        return []
+    if isinstance(discovered, dict):
+        values = discovered.values()
+    elif isinstance(discovered, (list, tuple)):
+        values = discovered
+    else:
+        try:
+            values = list(discovered)
+        except Exception:
+            return []
+    return [entry for entry in values if isinstance(entry, dict)]
+
+
+def _hosts_contains(entry, name):
+    hosts = entry.get("Hosts") if isinstance(entry, dict) else None
+    if hosts is None:
+        return False
+    if isinstance(hosts, dict):
+        candidates = list(hosts.values()) + list(hosts.keys())
+    elif isinstance(hosts, (list, tuple, set)):
+        candidates = list(hosts)
+    else:
+        candidates = [hosts]
+    return any(str(candidate) == str(name) for candidate in candidates)
+
+
+def _pinghosts_candidates(module, name):
+    entries = _pinghosts_entries(module)
+    username = _current_username()
+
+    def sort_key(item):
+        index, entry = item
+        hosts_rank = 0 if _hosts_contains(entry, name) else 1
+        user_rank = 0 if username and str(entry.get("UserName") or "") == username else 1
+        return (hosts_rank, user_rank, index)
+
+    candidates = []
+    seen = set()
+    for _, entry in sorted(enumerate(entries), key=sort_key):
+        host = entry.get("IP") or entry.get("HostName")
+        if not host:
+            continue
+        host = str(host)
+        if host in seen:
+            continue
+        seen.add(host)
+        candidates.append(host)
+    return candidates
+
+
+def _scriptapp_with_pinghosts(module, name):
+    """Connect to a Resolve/Fusion app, falling back to pinghosts() host discovery."""
+    found = _scriptapp(module, name)
+    if found:
+        return found
+    if module is None or not callable(getattr(module, "pinghosts", None)):
+        return None
+    for host in _pinghosts_candidates(module, name):
+        found = _scriptapp(module, name, host)
+        if found:
+            return found
+    return None
 
 
 def _builtin_injected(name):
@@ -142,26 +228,40 @@ def _get_resolve(resolve=None, app=None, bmd=None):
     builtin_app = _builtin_injected("app")
     if _looks_like_resolve(builtin_app):
         return builtin_app
-    found = _scriptapp(bmd, "Resolve")
+    found = _scriptapp_with_pinghosts(bmd, "Resolve")
     if found:
         return found
     builtin_bmd = bmd if bmd is not None else _builtin_injected("bmd")
-    found = _scriptapp(builtin_bmd, "Resolve")
+    found = _scriptapp_with_pinghosts(builtin_bmd, "Resolve")
     if found:
         return found
-    found = _scriptapp(_load_script_module(builtin_bmd), "Resolve")
+    found = _scriptapp_with_pinghosts(_load_script_module(builtin_bmd), "Resolve")
     if found:
         return found
     return globals().get("resolve") or _builtin_injected("resolve")
 
 
-def _get_fusion(fusion=None, fu=None, app=None, bmd=None):
+def _fusion_from_resolve(resolve):
+    getter = getattr(resolve, "Fusion", None) if resolve is not None else None
+    if not callable(getter):
+        return None
+    try:
+        found = getter()
+    except Exception:
+        return None
+    return found or None
+
+
+def _get_fusion(fusion=None, fu=None, app=None, bmd=None, resolve=None):
     if fusion is not None:
         return fusion
     if fu is not None:
         return fu
     if _looks_like_fusion(app) and not _looks_like_resolve(app):
         return app
+    found = _fusion_from_resolve(resolve)
+    if found:
+        return found
     builtin_fusion = _builtin_injected("fusion")
     if builtin_fusion is not None:
         return builtin_fusion
@@ -171,14 +271,14 @@ def _get_fusion(fusion=None, fu=None, app=None, bmd=None):
     builtin_app = _builtin_injected("app")
     if _looks_like_fusion(builtin_app) and not _looks_like_resolve(builtin_app):
         return builtin_app
-    found = _scriptapp(bmd, "Fusion")
+    found = _scriptapp_with_pinghosts(bmd, "Fusion")
     if found:
         return found
     builtin_bmd = bmd if bmd is not None else _builtin_injected("bmd")
-    found = _scriptapp(builtin_bmd, "Fusion")
+    found = _scriptapp_with_pinghosts(builtin_bmd, "Fusion")
     if found:
         return found
-    found = _scriptapp(_load_script_module(builtin_bmd), "Fusion")
+    found = _scriptapp_with_pinghosts(_load_script_module(builtin_bmd), "Fusion")
     if found:
         return found
     return globals().get("fusion") or globals().get("fu") or _builtin_injected("fusion") or _builtin_injected("fu")
@@ -205,8 +305,9 @@ def _dispatcher(ui, bmd=None):
     return factory(ui)
 
 
-def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None):
-    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd)
+def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None, resolve=None):
+    resolve = _get_resolve(resolve, app=app, bmd=bmd)
+    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd, resolve=resolve)
     if not fusion or not getattr(fusion, "UIManager", None):
         return False
     ui = fusion.UIManager
@@ -238,7 +339,7 @@ def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None):
 
 def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=None):
     resolve = _get_resolve(resolve, app=app, bmd=bmd)
-    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd)
+    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd, resolve=resolve)
     if not resolve or not fusion:
         message = (
             "Launch this script from DaVinci Resolve Studio: Workspace > Scripts > CineMotion "
