@@ -111,8 +111,11 @@ function createKlingClient(options = {}) {
     const settings = {
       duration,
       resolution,
-      audio: 'off',
     };
+    const audio = params.audio;
+    if (audio != null && audio !== '' && String(audio).toLowerCase() !== 'off') {
+      settings.audio = audio;
+    }
     if (params.aspectRatio || config.aspectRatio) {
       settings.aspect_ratio = params.aspectRatio || config.aspectRatio;
     }

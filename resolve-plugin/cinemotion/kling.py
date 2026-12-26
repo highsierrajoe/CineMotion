@@ -103,7 +103,10 @@ class KlingClient:
                 payload = json.loads(raw) if raw else {}
             except json.JSONDecodeError:
                 payload = {"message": raw}
-            raise KlingError(payload.get("message") or f"Kling HTTP {error.code}", status=error.code, body=payload)
+            if not isinstance(payload, dict):
+                payload = {"message": raw}
+            detail = payload.get("error") or payload.get("message") or raw or f"Kling HTTP {error.code}"
+            raise KlingError(f"HTTP {error.code}: {detail}", status=error.code, body=payload)
         if payload.get("code") not in (None, 0):
             raise KlingError(payload.get("message") or "Kling request failed", status=status, body=payload)
         return payload
@@ -111,7 +114,7 @@ class KlingClient:
     def create_image_to_video(self, start_image, prompt, duration=5, resolution="1080p",
                               end_image=None, model=None, aspect_ratio="16:9",
                               feature="camera", movement=None, camera_control=None,
-                              negative_prompt=None):
+                              negative_prompt=None, audio=None):
         from .prompts import MOVE_CONTROLS, NEGATIVE_PROMPT
         model = model or self.model
         resolution = normalize_resolution(model, resolution)
@@ -151,14 +154,16 @@ class KlingClient:
         contents = [{"type": "prompt", "text": prompt_text}, {"type": "first_frame", "url": strip_data_uri(start_image), "id": "start"}]
         if end_image:
             contents.append({"type": "last_frame", "url": strip_data_uri(end_image), "id": "end"})
+        settings = {
+            "duration": int(duration),
+            "resolution": resolution,
+            "aspect_ratio": aspect_ratio,
+        }
+        if audio not in (None, "") and str(audio).lower() != "off":
+            settings["audio"] = audio
         payload = self._request("POST", f"/image-to-video/{model}", {
             "contents": contents,
-            "settings": {
-                "duration": int(duration),
-                "resolution": resolution,
-                "audio": "off",
-                "aspect_ratio": aspect_ratio,
-            },
+            "settings": settings,
             "options": {"watermark_info": {"enabled": False}},
         })
         task_id = (payload.get("data") or {}).get("id")

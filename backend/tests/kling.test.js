@@ -48,8 +48,46 @@ describe('Kling client', () => {
     assert.equal(calls[0].options.headers.Authorization, 'Bearer test-key');
     assert.equal(calls[0].body.settings.duration, 10);
     assert.equal(calls[0].body.settings.resolution, '720p');
+    assert.equal(calls[0].body.settings.audio, undefined);
     assert.equal(calls[0].body.contents[1].type, 'first_frame');
     assert.equal(calls[0].body.contents.length, 2);
+  });
+
+  it('omits settings.audio by default and only sends an explicit non-off value', () => {
+    const client = createKlingClient({
+      config: {
+        apiKey: 'test-key',
+        baseUrl: 'https://example.test',
+        model: 'kling-4.0',
+        apiStyle: 'v2',
+      },
+    });
+
+    const defaults = client.buildModernBody({
+      startImage: 'abc123',
+      prompt: 'slow dolly in',
+      duration: 5,
+      resolution: '1080p',
+    });
+    assert.equal(Object.prototype.hasOwnProperty.call(defaults.body.settings, 'audio'), false);
+
+    const explicitOff = client.buildModernBody({
+      startImage: 'abc123',
+      prompt: 'slow dolly in',
+      duration: 5,
+      resolution: '1080p',
+      audio: 'off',
+    });
+    assert.equal(Object.prototype.hasOwnProperty.call(explicitOff.body.settings, 'audio'), false);
+
+    const explicitOn = client.buildModernBody({
+      startImage: 'abc123',
+      prompt: 'slow dolly in',
+      duration: 5,
+      resolution: '1080p',
+      audio: 'on',
+    });
+    assert.equal(explicitOn.body.settings.audio, 'on');
   });
 
   it('sends start and end frames for interpolation', async () => {
