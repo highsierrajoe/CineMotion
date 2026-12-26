@@ -13,7 +13,7 @@ describe('prompt builders', () => {
     const ids = listCameraMoves().map((move) => move.id);
     for (const id of [
       'dolly-forward', 'dolly-backward', 'dolly-left', 'dolly-right',
-      'crane-up', 'crane-down', 'orbit-clockwise', 'orbit-counter',
+      'crane-up', 'crane-down', 'ascending-dolly-push-in', 'orbit-clockwise', 'orbit-counter',
       'tilt-up-ceiling', 'aerial-drone-ascend',
       'aerial-drone-pullback', 'foreground-parallax-left', 'foreground-parallax-right',
       'pan-left', 'pan-right',
@@ -23,7 +23,28 @@ describe('prompt builders', () => {
     assert.equal(ids.includes('doorway-push'), false);
     assert.equal(ids.includes('tilt-up-facade'), false);
     assert.equal(ids.includes('foreground-parallax'), false);
-    assert.equal(ids.length, 20);
+    assert.equal(ids.length, 21);
+  });
+
+  it('builds an ascending dolly push-in prompt and maps it to the forward_up preset', () => {
+    const listed = listCameraMoves().find((move) => move.id === 'ascending-dolly-push-in');
+    assert.equal(listed.name, 'Ascending Dolly Push-In');
+    assert.equal(listed.motionMode, 'camera_control');
+    const prompt = buildCameraPrompt({ movement: 'ascending-dolly-push-in', duration: 5 });
+    assert.match(prompt, /ascending dolly push-in/i);
+    assert.match(prompt, /glides forward/i);
+    assert.match(prompt, /craning or booming upward/i);
+    assert.match(prompt, /architectural geometry/i);
+    assert.equal(getMoveControl('ascending-dolly-push-in').type, 'forward_up');
+    const routed = planCameraRequest({
+      feature: 'camera',
+      movement: 'ascending-dolly-push-in',
+      model: 'kling-4.0',
+      prompt: 'ascending push',
+    }, { cameraControl: 'auto', cameraControlModel: 'kling-v3' });
+    assert.equal(routed.useCameraControl, true);
+    assert.equal(routed.cameraControl.type, 'forward_up');
+    assert.equal(routed.model, 'kling-v3');
   });
 
   it('builds directional foreground parallax prompts and keeps the legacy id as an alias', () => {

@@ -45,8 +45,10 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 
 ## UI notes
 
-- The Log box auto-scrolls so the newest status line stays visible.
-- **Stop** cancels an active generation or polling run, logs that it was stopped, and re-enables the controls.
+- The Log box auto-scrolls so the newest milestone stays visible.
+- Generation progress is shown on a dedicated bar plus a single-line stage / elapsed / percent label. Repeated poll updates stay off the Log.
+- Fusion UIManager on Resolve Studio 21.2 does not document a native `ProgressBar` widget. The plugin uses `ui.ProgressBar` only when window creation succeeds, and otherwise draws a Label-based bar so the window still opens.
+- **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bar, and re-enables the controls.
 - **Append generated clip to the active timeline** is checked by default.
 
 ## Tests

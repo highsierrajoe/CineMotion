@@ -10,6 +10,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import traceback
 
 from .client import CineMotionClient
@@ -18,6 +19,10 @@ from .prompts import LISTED_CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
 from .resolve_bridge import ResolveBridge, ResolveBridgeError
 
 APPEND_TO_TIMELINE_DEFAULT = True
+PROGRESS_BAR_WIDTH = 28
+PROGRESS_KIND_NATIVE = "native"
+PROGRESS_KIND_LABEL = "label"
+PLACEHOLDER_PROGRESS_VALUES = {0, 50}
 GENERATION_CONTROL_IDS = (
     "Grab",
     "Generate",
@@ -430,6 +435,205 @@ def append_log_line(log_widget, message):
     return getattr(log_widget, "PlainText", text)
 
 
+def clamp_progress(value):
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        number = 0
+    return max(0, min(100, number))
+
+
+def progress_bar_text(percent, width=PROGRESS_BAR_WIDTH):
+    percent = clamp_progress(percent)
+    width = max(8, int(width or PROGRESS_BAR_WIDTH))
+    filled = int(round(width * percent / 100.0))
+    filled = max(0, min(width, filled))
+    return ("█" * filled) + ("░" * (width - filled))
+
+
+def progress_status_label(stage, elapsed_seconds=0, percent=0):
+    stage_text = str(stage or "Idle").strip() or "Idle"
+    elapsed = max(0, int(elapsed_seconds or 0))
+    return f"{stage_text}  ·  {elapsed}s  ·  {clamp_progress(percent)}%"
+
+
+def _parse_progress_value(raw):
+    if raw in (None, ""):
+        return None
+    try:
+        return int(round(float(raw)))
+    except (TypeError, ValueError):
+        return None
+
+
+def estimate_display_progress(task, started_at, last_percent=0, now=None):
+    """Turn poll payloads into a smooth 0-100 display value.
+
+    Kling often reports a constant placeholder of 50 while a job is processing,
+    so elapsed time fills in the bar until a real completion value arrives.
+    """
+    now = time.time() if now is None else now
+    status = str((task or {}).get("status") or "").strip().lower()
+    if status in {"completed", "succeed", "succeeded"}:
+        return 100
+    elapsed = max(0.0, float(now) - float(started_at or now))
+    timed = int(min(92, 8 + elapsed * 1.25))
+    reported = _parse_progress_value((task or {}).get("progress") if task else None)
+    if reported is not None and reported >= 100:
+        return 100
+    if reported is not None and reported not in PLACEHOLDER_PROGRESS_VALUES:
+        value = max(timed, reported)
+    else:
+        value = timed
+    return max(clamp_progress(last_percent), min(99, int(value)))
+
+
+def native_progress_bar_available(ui):
+    return callable(getattr(ui, "ProgressBar", None))
+
+
+def progress_widget_candidates(ui):
+    kinds = []
+    if native_progress_bar_available(ui):
+        kinds.append(PROGRESS_KIND_NATIVE)
+    kinds.append(PROGRESS_KIND_LABEL)
+    return kinds
+
+
+def _progress_bar_element(ui, kind):
+    if kind == PROGRESS_KIND_NATIVE:
+        factory = getattr(ui, "ProgressBar", None)
+        if not callable(factory):
+            raise RuntimeError("Fusion UIManager ProgressBar is unavailable")
+        return factory({
+            "ID": "Progress",
+            "Minimum": 0,
+            "Maximum": 100,
+            "Value": 0,
+            "Weight": 0,
+        })
+    return ui.Label({
+        "ID": "Progress",
+        "Text": progress_bar_text(0),
+        "Weight": 0,
+    })
+
+
+def set_widget_text(widget, text):
+    if widget is None:
+        return
+    try:
+        widget.Text = str(text)
+        return
+    except Exception:
+        pass
+    try:
+        widget["Text"] = str(text)
+    except Exception:
+        pass
+
+
+def set_widget_value(widget, value):
+    if widget is None:
+        return
+    number = clamp_progress(value)
+    try:
+        widget.Value = number
+        return
+    except Exception:
+        pass
+    try:
+        widget["Value"] = number
+    except Exception:
+        pass
+
+
+def apply_progress(items, kind, percent, status_text):
+    percent = clamp_progress(percent)
+    set_widget_text(_item(items, "ProgressStatus"), status_text)
+    bar = _item(items, "Progress")
+    if kind == PROGRESS_KIND_NATIVE:
+        set_widget_value(bar, percent)
+        return percent
+    set_widget_text(bar, progress_bar_text(percent))
+    return percent
+
+
+def reset_progress(items, kind, stage="Idle"):
+    return apply_progress(items, kind, 0, progress_status_label(stage, 0, 0))
+
+
+def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL):
+    return [
+        ui.VGroup({"Spacing": 8}, [
+            ui.Label({"Text": "High Sierra Media  ·  Kling camera moves, transitions, and timelapse", "Weight": 0}),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Feature", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Feature", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Camera move", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Move", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Transition", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Transition", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Season pair", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Season", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Frame source", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Source", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Still workflow", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Workflow", "Weight": 0.7}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Duration / Resolution / Mode", "Weight": 0.4}),
+                ui.ComboBox({"ID": "Duration", "Weight": 0.2}),
+                ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
+                ui.ComboBox({"ID": "Mode", "Weight": 0.2}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Label({"Text": "Kling model", "Weight": 0.3}),
+                ui.ComboBox({"ID": "Model", "Weight": 0.7}),
+            ]),
+            ui.CheckBox(append_checkbox_attrs()),
+            ui.Label({"ID": "ProgressStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+            _progress_bar_element(ui, progress_kind),
+            ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1}),
+            ui.HGroup({"Weight": 0}, [
+                ui.Button({"ID": "Grab", "Text": "Grab Frames"}),
+                ui.Button({"ID": "Generate", "Text": "Generate"}),
+                ui.Button({"ID": "Stop", "Text": "Stop", "Enabled": False}),
+                ui.Button({"ID": "Close", "Text": "Close"}),
+            ]),
+            ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
+        ]),
+    ]
+
+
+def create_main_window(dispatcher, ui):
+    """Create the plugin window, falling back if Fusion rejects ProgressBar."""
+    last_error = None
+    for kind in progress_widget_candidates(ui):
+        try:
+            window = dispatcher.AddWindow(
+                {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 760]},
+                build_main_layout(ui, kind),
+            )
+            return window, kind
+        except Exception as error:
+            last_error = error
+            continue
+    if last_error is not None:
+        raise last_error
+    raise ResolveBridgeError("Could not create the CineMotion window")
+
+
 def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None, resolve=None):
     resolve = _get_resolve(resolve, app=app, bmd=bmd)
     fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd, resolve=resolve)
@@ -482,57 +686,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     transition_ids = list(TRANSITIONS.keys())
     season_ids = list(SEASON_PAIRS.keys())
 
-    window = dispatcher.AddWindow(
-        {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 720]},
-        [
-            ui.VGroup({"Spacing": 8}, [
-                ui.Label({"Text": "High Sierra Media  ·  Kling camera moves, transitions, and timelapse", "Weight": 0}),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Feature", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Feature", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Camera move", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Move", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Transition", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Transition", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Season pair", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Season", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Frame source", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Source", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Still workflow", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Workflow", "Weight": 0.7}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Duration / Resolution / Mode", "Weight": 0.4}),
-                    ui.ComboBox({"ID": "Duration", "Weight": 0.2}),
-                    ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
-                    ui.ComboBox({"ID": "Mode", "Weight": 0.2}),
-                ]),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Label({"Text": "Kling model", "Weight": 0.3}),
-                    ui.ComboBox({"ID": "Model", "Weight": 0.7}),
-                ]),
-                ui.CheckBox(append_checkbox_attrs()),
-                ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1}),
-                ui.HGroup({"Weight": 0}, [
-                    ui.Button({"ID": "Grab", "Text": "Grab Frames"}),
-                    ui.Button({"ID": "Generate", "Text": "Generate"}),
-                    ui.Button({"ID": "Stop", "Text": "Stop", "Enabled": False}),
-                    ui.Button({"ID": "Close", "Text": "Close"}),
-                ]),
-                ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
-            ]),
-        ],
-    )
+    window, progress_kind = create_main_window(dispatcher, ui)
 
     items = window.GetItems()
     items["Feature"].AddItems(["camera", "transition", "timelapse"])
@@ -556,10 +710,46 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "events": queue.Queue(),
         "worker": None,
         "timer": None,
+        "progress_kind": progress_kind,
+        "progress": 0,
+        "stage": "Idle",
+        "started_at": None,
+        "last_task": None,
     }
+    reset_progress(items, progress_kind, stage="Idle")
 
     def log(message):
         append_log_line(items["Log"], message)
+
+    def elapsed_seconds():
+        started = state.get("started_at")
+        if not started:
+            return 0
+        return max(0, int(time.time() - started))
+
+    def refresh_progress(task=None, stage=None, percent=None):
+        if task is not None:
+            state["last_task"] = task
+        if stage:
+            state["stage"] = stage
+        if percent is None:
+            percent = estimate_display_progress(
+                state.get("last_task"),
+                state.get("started_at"),
+                last_percent=state.get("progress") or 0,
+            )
+        else:
+            percent = clamp_progress(percent)
+            if percent < 100:
+                percent = max(state.get("progress") or 0, percent)
+        state["progress"] = percent
+        apply_progress(
+            items,
+            state["progress_kind"],
+            percent,
+            progress_status_label(state.get("stage"), elapsed_seconds(), percent),
+        )
+        return percent
 
     def snapshot_generate_request():
         feature = items["Feature"].CurrentText
@@ -584,7 +774,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             "dest_name": f"{feature}-{move or transition}.mp4",
         }
 
-    def finish_run():
+    def finish_run(stage="Idle", percent=0):
         state["running"] = False
         timer = state.get("timer")
         if timer is not None:
@@ -592,10 +782,25 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 timer.Stop()
             except Exception:
                 pass
+        state["stage"] = stage
+        state["progress"] = clamp_progress(percent)
+        if percent >= 100:
+            apply_progress(
+                items,
+                state["progress_kind"],
+                100,
+                progress_status_label(stage, elapsed_seconds(), 100),
+            )
+        else:
+            reset_progress(items, state["progress_kind"], stage=stage)
+            state["progress"] = 0
+        state["started_at"] = None
+        state["last_task"] = None
         set_generation_controls(items, running=False)
 
     def drain_events():
         finished = False
+        outcome = None
         while True:
             try:
                 kind, payload = state["events"].get_nowait()
@@ -603,20 +808,34 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 break
             if kind == "log":
                 log(payload)
+            elif kind == "progress":
+                task = payload or {}
+                status = str(task.get("status") or "processing")
+                refresh_progress(task=task, stage=status)
             elif kind == "done":
                 log(payload)
                 finished = True
+                outcome = "done"
             elif kind == "stopped":
                 log("Generation stopped")
                 finished = True
+                outcome = "stopped"
             elif kind == "error":
                 error, details = payload
                 log(f"Generate failed: {error}")
                 if details:
                     log(details)
                 finished = True
+                outcome = "error"
         if finished:
-            finish_run()
+            if outcome == "done":
+                finish_run(stage="Complete", percent=100)
+            elif outcome == "stopped":
+                finish_run(stage="Stopped", percent=0)
+            else:
+                finish_run(stage="Failed", percent=0)
+        elif state["running"]:
+            refresh_progress()
         return finished
 
     def schedule_pump():
@@ -684,11 +903,17 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
         state["running"] = True
         state["stop"].clear()
+        state["started_at"] = time.time()
+        state["progress"] = 0
+        state["last_task"] = None
+        state["stage"] = "Submitting"
+        reset_progress(items, progress_kind, stage="Submitting")
+        refresh_progress(stage="Submitting", percent=4)
         set_generation_controls(items, running=True)
         log("Submitting generation...")
 
         def progress(task):
-            state["events"].put(("log", f"Status: {task.get('status')} ({task.get('progress', '')})"))
+            state["events"].put(("progress", task))
 
         def worker():
             try:
@@ -713,9 +938,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 if not video_url:
                     raise RuntimeError(result.get("error") or "No video URL returned")
                 dest = os.path.join(bridge.output_dir(), request["dest_name"])
+                state["events"].put(("progress", {"status": "downloading", "progress": 96}))
                 client.download_video(video_url, dest, should_stop=state["stop"].is_set)
                 raise_if_stopped(state["stop"].is_set)
+                state["events"].put(("log", f"Downloaded {dest}"))
                 bridge.import_clip(dest, append=request["append"])
+                state["events"].put(("progress", {"status": "completed", "progress": 100}))
                 state["events"].put(("done", f"Imported {dest} into the CineMotion bin"))
             except GenerationCancelled:
                 state["events"].put(("stopped", None))

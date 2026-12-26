@@ -293,6 +293,38 @@ describe('Kling client', () => {
     assert.match(calls[0].body.negative_prompt, /warped walls/);
   });
 
+  it('sends the forward_up camera_control preset for ascending dolly push-in', async () => {
+    const calls = [];
+    const client = createKlingClient({
+      config: {
+        apiKey: 'test-key',
+        baseUrl: 'https://example.test',
+        model: 'kling-4.0',
+        cameraControl: 'auto',
+        cameraControlModel: 'kling-v3',
+        mode: 'pro',
+      },
+      fetch: async (url, options) => {
+        calls.push({ url, body: JSON.parse(options.body) });
+        return jsonResponse({ code: 0, data: { task_id: 'rise-1', task_status: 'submitted' } });
+      },
+    });
+
+    const result = await client.createImageToVideo({
+      startImage: 'start',
+      prompt: 'ascending dolly push-in',
+      feature: 'camera',
+      movement: 'ascending-dolly-push-in',
+      duration: 5,
+      model: 'kling-4.0',
+    });
+
+    assert.equal(result.taskId, 'rise-1');
+    assert.equal(result.motionMode, 'camera_control');
+    assert.equal(calls[0].body.camera_control.type, 'forward_up');
+    assert.equal(calls[0].body.camera_control.config, undefined);
+  });
+
   it('falls back to prompt motion for two-frame transitions', async () => {
     const calls = [];
     const client = createKlingClient({

@@ -5,6 +5,7 @@ export const CAMERA_MOVES = [
   { id: 'dolly-right', name: 'Lateral Slider Right', description: 'Truck right with natural parallax' },
   { id: 'crane-up', name: 'Crane / Jib Rise', description: 'Rise to reveal volume and ceiling' },
   { id: 'crane-down', name: 'Crane / Jib Descend', description: 'Lower toward furniture and floor' },
+  { id: 'ascending-dolly-push-in', name: 'Ascending Dolly Push-In', description: 'Push in while rising to reveal volume' },
   { id: 'orbit-clockwise', name: 'Gentle Hero Orbit CW', description: 'Short clockwise arc · prompt-driven' },
   { id: 'orbit-counter', name: 'Gentle Hero Orbit CCW', description: 'Short counter-clockwise arc · prompt-driven' },
   { id: 'hero-arc-left', name: 'Hero Arc Left', description: 'Short left arc for listing heroes' },
