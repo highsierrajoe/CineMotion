@@ -3,13 +3,14 @@
 ## Project Structure
 - /backend - Node.js Express API server
 - /frontend - React + Vite application
+- /resolve-plugin - DaVinci Resolve Studio Python plugin
 
 ## Tech Stack
 Backend:
 - Node.js + Express
 - Sharp (image processing)
 - Multer (file uploads)
-- APIs: Runway Gen-4, Claude AI
+- APIs: Kling AI, Claude AI
 
 Frontend:
 - React 18
@@ -19,34 +20,21 @@ Frontend:
 
 ## Key Features
 - AI-powered prompt generation (Claude Vision)
-- Video generation (Runway Gen-4 Turbo)
+- Video generation (Kling image-to-video, start/end frames)
+- Camera moves, AI transitions, interior shadow timelapse
+- DaVinci Resolve plugin
 - Real-time status polling
-- Built-in video player
-- Mobile-friendly downloads
-- 5s/10s duration support
-- 8 camera movements
 
 ## Development Commands
 Backend: npm start (port 3001)
 Frontend: npm run dev (port 5173)
-
-## Code Style
-- Use functional React components
-- Async/await for promises
-- Descriptive variable names
-- Comments for complex logic
-- ES6+ syntax
+Backend tests: npm test
+Resolve plugin tests: python3 -m unittest discover -s resolve-plugin/tests
 
 ## Important Notes
 - Backend expects images in /uploads directory
 - API keys in .env (never commit)
-- CORS enabled for localhost:5173
-- Runway API limit: 1000 char prompts
-- Sharp auto-rotates images based on EXIF
-
-## When Making Changes
-- Always test both backend and frontend
-- Update prompts in both App.jsx (defaults) and server.js (Claude)
-- Maintain character count under 950 for prompts
-- Consider mobile responsiveness
-- Test file cleanup after downloads
+- Prompt model is ANTHROPIC_MODEL (default claude-sonnet-5-6)
+- Video model is KLING_MODEL (default kling-4.0)
+- Honor duration and resolution end-to-end
+- Do not silently fall back when prompt generation fails

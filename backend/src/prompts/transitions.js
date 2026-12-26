@@ -1,0 +1,112 @@
+'use strict';
+
+const GEOMETRY = 'Keep camera position, framing, architecture, and object placement locked. Only the requested scene change occurs. No warping, morphing faces of walls, or camera drift.';
+
+const SEASON_PAIRS = [
+  { id: 'summer-autumn', name: 'Summer to Autumn', from: 'summer', to: 'autumn' },
+  { id: 'autumn-winter', name: 'Autumn to Winter', from: 'autumn', to: 'winter' },
+  { id: 'winter-spring', name: 'Winter to Spring', from: 'winter', to: 'spring' },
+  { id: 'spring-summer', name: 'Spring to Summer', from: 'spring', to: 'summer' },
+  { id: 'summer-winter', name: 'Summer to Winter', from: 'summer', to: 'winter' },
+  { id: 'winter-summer', name: 'Winter to Summer', from: 'winter', to: 'summer' },
+];
+
+const TRANSITIONS = [
+  {
+    id: 'day-to-night',
+    name: 'Day to Night',
+    description: 'Daylight or golden hour to twilight with lights on',
+    needsEndFrame: false,
+    prompt: `Photorealistic day-to-night transition of this property. Start in the existing daylight or golden hour. Sky gradually deepens through sunset into twilight and blue hour. Warm interior lights turn on in windows. Exterior sconces, path lights, and landscape lighting illuminate naturally. Shadows lengthen then soften into evening. Materials, architecture, and landscaping stay identical. ${GEOMETRY}`,
+    endFramePrompt: `Same camera angle and architecture as the reference photo, transformed to twilight / blue hour. Deep blue sky, warm glowing interior window lights, exterior and landscape lighting on, realistic evening exposure. Keep the house, landscaping, and composition identical.`,
+  },
+  {
+    id: 'virtual-staging',
+    name: 'Virtual Staging',
+    description: 'Empty room becomes a staged luxury interior',
+    needsEndFrame: false,
+    prompt: `Photorealistic virtual staging transition. The empty or sparsely furnished room smoothly fills with tasteful luxury furniture, rugs, lighting, and decor that fit the architecture. Pieces appear naturally in correct perspective and scale. Walls, windows, flooring, and ceiling stay unchanged. ${GEOMETRY}`,
+    endFramePrompt: `Same empty room, same camera angle, now tastefully staged as a luxury interior. Add appropriately scaled sofa, chairs, rug, lighting, and decor. Keep architecture, windows, flooring, and camera position identical.`,
+  },
+  {
+    id: 'pond-fill',
+    name: 'Dry Pond Filling with Water',
+    description: 'Dry basin fills with clear rippling water',
+    needsEndFrame: false,
+    prompt: `Photorealistic transition of a dry pond or basin naturally filling with clear water. Water rises gradually from the low point, covering the basin floor, then settles with gentle ripples and realistic reflections of sky and landscaping. Stone, liner, plants, and surrounding hardscape stay stable. ${GEOMETRY}`,
+    endFramePrompt: `Same pond or basin, same camera angle, now filled with clear water and gentle ripples. Realistic reflections. Keep surrounding stone, plants, and architecture identical.`,
+  },
+  {
+    id: 'seasons',
+    name: 'Seasons Changing',
+    description: 'Selectable seasonal shift of landscape and light',
+    needsEndFrame: false,
+    prompt: `Photorealistic seasonal transition of this property. Landscape, foliage, lawn, and sky lighting gradually shift to the target season while the house architecture remains identical. Trees change leaves or snow accumulates naturally. ${GEOMETRY}`,
+    endFramePrompt: `Same property and camera angle in the target season. Update foliage, lawn, sky, and seasonal light only. Keep the house architecture identical.`,
+  },
+  {
+    id: 'custom',
+    name: 'Custom Before / After',
+    description: 'Interpolate between a provided before frame and after frame',
+    needsEndFrame: true,
+    prompt: `Seamless photorealistic transition from the start frame to the end frame. Interpolate lighting, staging, water, season, or other visible differences smoothly. Keep camera path locked unless the two frames clearly show a camera move. Architecture remains stable. ${GEOMETRY}`,
+    endFramePrompt: '',
+  },
+];
+
+const TRANSITION_BY_ID = Object.fromEntries(TRANSITIONS.map((item) => [item.id, item]));
+const SEASON_BY_ID = Object.fromEntries(SEASON_PAIRS.map((item) => [item.id, item]));
+
+function getTransition(id) {
+  return TRANSITION_BY_ID[id] || TRANSITION_BY_ID.custom;
+}
+
+function seasonPhrase(seasonPair) {
+  const pair = SEASON_BY_ID[seasonPair] || SEASON_BY_ID['summer-autumn'];
+  return `Shift from ${pair.from} to ${pair.to}.`;
+}
+
+function buildTransitionPrompt({
+  transition = 'day-to-night',
+  duration = 5,
+  seasonPair = 'summer-autumn',
+  customPrompt = '',
+  hasEndFrame = false,
+} = {}) {
+  const item = getTransition(transition);
+  let prompt = item.prompt;
+  if (item.id === 'seasons') {
+    prompt = `${prompt} ${seasonPhrase(seasonPair)}`;
+  }
+  if (item.id === 'custom' && customPrompt) {
+    prompt = `${customPrompt.trim()} ${GEOMETRY}`;
+  }
+  if (hasEndFrame) {
+    prompt = `${prompt} Begin exactly on the provided start frame and finish exactly on the provided end frame.`;
+  }
+  return `${prompt} Duration ${duration} seconds.`.trim();
+}
+
+function buildEndFramePrompt({ transition = 'day-to-night', seasonPair = 'summer-autumn', customPrompt = '' } = {}) {
+  const item = getTransition(transition);
+  if (item.id === 'custom' && customPrompt) return customPrompt.trim();
+  if (item.id === 'seasons') {
+    return `${item.endFramePrompt} ${seasonPhrase(seasonPair)}`;
+  }
+  return item.endFramePrompt;
+}
+
+function listTransitions() {
+  return TRANSITIONS.map(({ id, name, description, needsEndFrame }) => ({
+    id, name, description, needsEndFrame,
+  }));
+}
+
+module.exports = {
+  TRANSITIONS,
+  SEASON_PAIRS,
+  getTransition,
+  buildTransitionPrompt,
+  buildEndFramePrompt,
+  listTransitions,
+};
