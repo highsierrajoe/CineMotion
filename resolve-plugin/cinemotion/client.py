@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import uuid
+import urllib.error
 import urllib.request
 
 from .kling import KlingClient
@@ -52,8 +53,19 @@ class CineMotionClient:
             data, content_type = _encode_multipart(fields or {}, files or {})
             headers["Content-Type"] = content_type
         request = urllib.request.Request(url, data=data, method=method, headers=headers)
-        with urllib.request.urlopen(request, timeout=180) as response:
-            return json.loads(response.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", errors="replace")
+            parsed = {}
+            try:
+                loaded = json.loads(body) if body else {}
+                if isinstance(loaded, dict):
+                    parsed = loaded
+            except json.JSONDecodeError:
+                parsed = {}
+            raise RuntimeError(f"HTTP {err.code}: {parsed.get('error') or parsed.get('message') or body}") from err
 
     def generate(self, start_path, feature="camera", duration=5, resolution="1080p", mode="pro",
                  model=None, movement="dolly-forward", transition="day-to-night",

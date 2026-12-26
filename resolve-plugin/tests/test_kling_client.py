@@ -47,6 +47,7 @@ class KlingClientTests(unittest.TestCase):
         self.assertEqual(types, ["prompt", "first_frame", "last_frame"])
         self.assertEqual(calls[0][1]["settings"]["duration"], 10)
         self.assertEqual(calls[0][1]["settings"]["resolution"], "1080p")
+        self.assertNotIn("audio", calls[0][1]["settings"])
 
     def test_camera_move_stays_on_flagship_model_by_default(self):
         calls = []
@@ -74,6 +75,7 @@ class KlingClientTests(unittest.TestCase):
         self.assertTrue(calls[0][0].endswith("/image-to-video/kling-4.0"))
         self.assertNotIn("camera_control", calls[0][1])
         self.assertEqual(calls[0][1]["settings"]["resolution"], "1080p")
+        self.assertNotIn("audio", calls[0][1]["settings"])
 
     def test_480p_draft_mode_for_kling_45_preview(self):
         calls = []
@@ -137,6 +139,28 @@ class KlingClientTests(unittest.TestCase):
         client = KlingClient(api_key="", access_key="", secret_key="", base_url="https://example.test")
         with self.assertRaises(KlingError):
             client.create_image_to_video("abc", "prompt")
+
+    def test_http_error_surfaces_json_message(self):
+        from urllib.error import HTTPError
+
+        def opener(request, timeout=60):
+            raise HTTPError(
+                request.full_url,
+                400,
+                "Bad Request",
+                hdrs=None,
+                fp=BytesIO(json.dumps({
+                    "code": 1201,
+                    "message": "audio mode 'off' is not supported by the current model",
+                }).encode()),
+            )
+
+        client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener)
+        with self.assertRaises(KlingError) as raised:
+            client.create_image_to_video("startb64", "slow dolly in")
+        self.assertIn("HTTP 400", str(raised.exception))
+        self.assertIn("audio mode 'off' is not supported by the current model", str(raised.exception))
+        self.assertEqual(raised.exception.status, 400)
 
 
 class PromptTests(unittest.TestCase):
