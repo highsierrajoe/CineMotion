@@ -182,7 +182,9 @@ class LaunchTests(unittest.TestCase):
         ) as run_ui:
             launch_plugin(resolve=resolve, fusion=fusion, fu=fu, bmd=bmd, app=app, plugin_dir=ROOT)
 
-        run_ui.assert_called_once_with(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu)
+        run_ui.assert_called_once_with(
+            resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu, diagnostics=None
+        )
 
     def test_run_ui_uses_injected_bmd_dispatcher(self):
         from cinemotion.ui import run_ui
@@ -205,6 +207,98 @@ class LaunchTests(unittest.TestCase):
 
         report.assert_called_once()
         self.assertIn("boom", str(report.call_args[0][0]))
+
+    def test_entrypoint_captures_separate_exec_locals_and_launches_run_ui(self):
+        fake_resolve = object()
+        fake_fusion = object()
+        fake_bmd = object()
+        captured = {}
+
+        def fake_run_ui(**kwargs):
+            captured.update(kwargs)
+
+        with open(ENTRYPOINT, encoding="utf-8") as handle:
+            source = handle.read()
+        global_ns = {}
+        local_ns = {
+            "resolve": fake_resolve,
+            "fusion": fake_fusion,
+            "bmd": fake_bmd,
+        }
+        with mock.patch("cinemotion.ui.run_ui", side_effect=fake_run_ui), mock.patch(
+            "cinemotion.bootstrap.load_user_env", return_value={}
+        ):
+            exec(compile(source, ENTRYPOINT, "exec"), global_ns, local_ns)
+
+        self.assertIs(local_ns.get("_INJECTED_RESOLVE"), fake_resolve)
+        self.assertIs(local_ns.get("_INJECTED_FUSION"), fake_fusion)
+        self.assertIs(local_ns.get("_INJECTED_BMD"), fake_bmd)
+        self.assertIs(captured.get("resolve"), fake_resolve)
+        self.assertIs(captured.get("fusion"), fake_fusion)
+        self.assertIs(captured.get("bmd"), fake_bmd)
+        self.assertIn("resolve", local_ns.get("_HOST_LOCAL_KEYS", ()))
+        self.assertIn("fusion", local_ns.get("_HOST_LOCAL_KEYS", ()))
+        self.assertIn("bmd", local_ns.get("_HOST_LOCAL_KEYS", ()))
+
+    def test_entrypoint_captures_builtins_injection_and_launches_run_ui(self):
+        import builtins
+
+        fake_resolve = object()
+        fake_fusion = object()
+        fake_bmd = object()
+        captured = {}
+        missing = object()
+        previous = {
+            name: getattr(builtins, name, missing) for name in ("resolve", "fusion", "bmd")
+        }
+
+        def fake_run_ui(**kwargs):
+            captured.update(kwargs)
+
+        builtins.resolve = fake_resolve
+        builtins.fusion = fake_fusion
+        builtins.bmd = fake_bmd
+        try:
+            namespace = {}
+            with mock.patch("cinemotion.ui.run_ui", side_effect=fake_run_ui), mock.patch(
+                "cinemotion.bootstrap.load_user_env", return_value={}
+            ):
+                with open(ENTRYPOINT, encoding="utf-8") as handle:
+                    source = handle.read()
+                exec(compile(source, ENTRYPOINT, "exec"), namespace)
+        finally:
+            for name, value in previous.items():
+                if value is missing:
+                    if hasattr(builtins, name):
+                        delattr(builtins, name)
+                else:
+                    setattr(builtins, name, value)
+
+        self.assertIs(namespace.get("_INJECTED_RESOLVE"), fake_resolve)
+        self.assertIs(namespace.get("_INJECTED_FUSION"), fake_fusion)
+        self.assertIs(namespace.get("_INJECTED_BMD"), fake_bmd)
+        self.assertIs(captured.get("resolve"), fake_resolve)
+        self.assertIs(captured.get("fusion"), fake_fusion)
+        self.assertIs(captured.get("bmd"), fake_bmd)
+
+    def test_missing_bridge_error_includes_host_injection_report(self):
+        from cinemotion.resolve_bridge import ResolveBridgeError
+
+        with open(ENTRYPOINT, encoding="utf-8") as handle:
+            source = handle.read()
+        local_ns = {"fusion": object()}
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None), mock.patch(
+            "cinemotion.bootstrap.load_user_env", return_value={}
+        ), mock.patch("cinemotion.bootstrap.report_startup_error") as report:
+            exec(compile(source, ENTRYPOINT, "exec"), {}, local_ns)
+
+        report.assert_called_once()
+        error = report.call_args[0][0]
+        self.assertIsInstance(error, ResolveBridgeError)
+        message = str(error)
+        self.assertIn("resolve=False", message)
+        self.assertIn("injected locals=", message)
+        self.assertIn("fusion", message)
 
 
 if __name__ == "__main__":

@@ -170,6 +170,32 @@ class UtilityScriptLaunchTests(unittest.TestCase):
         self.assertIs(_get_fusion(app=fusion), fusion)
         self.assertIsNone(_get_fusion(app=resolve))
 
+    def test_builtins_injection_is_a_resolve_fusion_bmd_safety_net(self):
+        import builtins
+        from cinemotion.ui import _get_bmd
+
+        resolve = FakeResolve()
+        fusion = FakeFusion()
+        bmd = FakeBmd(resolve, fusion)
+        missing = object()
+        previous = {
+            name: getattr(builtins, name, missing) for name in ("resolve", "fusion", "fu", "bmd", "app")
+        }
+        builtins.resolve = resolve
+        builtins.fusion = fusion
+        builtins.bmd = bmd
+        try:
+            self.assertIs(_get_resolve(), resolve)
+            self.assertIs(_get_fusion(), fusion)
+            self.assertIs(_get_bmd(), bmd)
+        finally:
+            for name, value in previous.items():
+                if value is missing:
+                    if hasattr(builtins, name):
+                        delattr(builtins, name)
+                else:
+                    setattr(builtins, name, value)
+
 
 if __name__ == "__main__":
     unittest.main()
