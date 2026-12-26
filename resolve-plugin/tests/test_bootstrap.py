@@ -109,6 +109,7 @@ class EnvFileTests(unittest.TestCase):
 class LaunchTests(unittest.TestCase):
     def test_should_launch_when_resolve_injects_globals(self):
         self.assertTrue(should_launch({"__name__": "CineMotion", "resolve": object()}))
+        self.assertTrue(should_launch({"__name__": "CineMotion", "fu": object()}))
         self.assertFalse(should_launch({"__name__": "CineMotion"}))
         self.assertTrue(should_launch({"__name__": "__main__"}))
         self.assertTrue(should_launch({}))
@@ -116,6 +117,7 @@ class LaunchTests(unittest.TestCase):
     def test_entrypoint_forwards_injected_resolve_globals(self):
         resolve = object()
         fusion = object()
+        fu = object()
         bmd = object()
         app = object()
         captured = {}
@@ -127,6 +129,7 @@ class LaunchTests(unittest.TestCase):
             "__name__": "FusionScript",
             "resolve": resolve,
             "fusion": fusion,
+            "fu": fu,
             "bmd": bmd,
             "app": app,
         }
@@ -137,21 +140,49 @@ class LaunchTests(unittest.TestCase):
 
         self.assertIs(captured.get("resolve"), resolve)
         self.assertIs(captured.get("fusion"), fusion)
+        self.assertIs(captured.get("fu"), fu)
+        self.assertIs(captured.get("bmd"), bmd)
+        self.assertIs(captured.get("app"), app)
+
+    def test_entrypoint_forwards_utility_script_fu_and_app(self):
+        fu = object()
+        bmd = object()
+        app = object()
+        captured = {}
+
+        def fake_launch_plugin(**kwargs):
+            captured.update(kwargs)
+
+        namespace = {
+            "__name__": "FusionScript",
+            "fu": fu,
+            "bmd": bmd,
+            "app": app,
+        }
+        with mock.patch("cinemotion.bootstrap.launch_plugin", side_effect=fake_launch_plugin), mock.patch(
+            "cinemotion.bootstrap.load_user_env", return_value={}
+        ):
+            _exec_entrypoint(namespace, filename=ENTRYPOINT)
+
+        self.assertIsNone(captured.get("resolve"))
+        self.assertIsNone(captured.get("fusion"))
+        self.assertIs(captured.get("fu"), fu)
         self.assertIs(captured.get("bmd"), bmd)
         self.assertIs(captured.get("app"), app)
 
     def test_launch_plugin_passes_injected_globals_into_run_ui(self):
         resolve = object()
         fusion = object()
+        fu = object()
         bmd = object()
         app = object()
 
         with mock.patch("cinemotion.bootstrap.load_user_env", return_value={}), mock.patch(
             "cinemotion.ui.run_ui"
         ) as run_ui:
-            launch_plugin(resolve=resolve, fusion=fusion, bmd=bmd, app=app, plugin_dir=ROOT)
+            launch_plugin(resolve=resolve, fusion=fusion, fu=fu, bmd=bmd, app=app, plugin_dir=ROOT)
 
-        run_ui.assert_called_once_with(resolve=resolve, fusion=fusion, bmd=bmd, app=app)
+        run_ui.assert_called_once_with(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu)
 
     def test_run_ui_uses_injected_bmd_dispatcher(self):
         from cinemotion.ui import run_ui

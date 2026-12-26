@@ -76,7 +76,7 @@ def should_launch(module_globals=None):
     skip = os.environ.get("CINEMOTION_SKIP_LAUNCH", "").strip().lower()
     if skip in {"1", "true", "yes"}:
         return False
-    if any(module_globals.get(name) is not None for name in ("resolve", "fusion", "bmd", "app")):
+    if any(module_globals.get(name) is not None for name in ("resolve", "fusion", "fu", "bmd", "app")):
         return True
     # Importing this module in unit tests sets __name__ to CineMotion.
     if module_globals.get("__name__") == "CineMotion":
@@ -96,6 +96,7 @@ def launch():
     launch_plugin(
         resolve=globals().get("resolve"),
         fusion=globals().get("fusion"),
+        fu=globals().get("fu"),
         bmd=globals().get("bmd"),
         app=globals().get("app"),
         plugin_dir=SCRIPT_DIR,
