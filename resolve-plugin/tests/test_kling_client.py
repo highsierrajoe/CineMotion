@@ -7,7 +7,14 @@ from io import BytesIO
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
-from cinemotion.kling import KlingClient, KlingError, encode_jwt, normalize_resolution
+from cinemotion.kling import (
+    GenerationCancelled,
+    KlingClient,
+    KlingError,
+    encode_jwt,
+    interruptible_sleep,
+    normalize_resolution,
+)
 from cinemotion.prompts import build_prompt, camera_prompt, transition_prompt, timelapse_prompt
 
 
@@ -162,12 +169,54 @@ class KlingClientTests(unittest.TestCase):
         self.assertIn("audio mode 'off' is not supported by the current model", str(raised.exception))
         self.assertEqual(raised.exception.status, 400)
 
+    def test_wait_for_task_stops_when_cancel_requested(self):
+        polls = {"count": 0}
+
+        def opener(request, timeout=60):
+            polls["count"] += 1
+            return FakeResponse({
+                "code": 0,
+                "data": [{"id": "abc", "status": "processing", "outputs": []}],
+            })
+
+        client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener)
+        stop_after = {"count": 0}
+
+        def should_stop():
+            stop_after["count"] += 1
+            return stop_after["count"] > 1
+
+        with self.assertRaises(GenerationCancelled):
+            client.wait_for_task("abc", timeout=30, interval=4, should_stop=should_stop)
+        self.assertEqual(polls["count"], 1)
+
+    def test_interruptible_sleep_raises_when_stopped(self):
+        with self.assertRaises(GenerationCancelled):
+            interruptible_sleep(2, should_stop=lambda: True, interval=0.05)
+
 
 class PromptTests(unittest.TestCase):
     def test_camera_prompt_mentions_geometry(self):
-        prompt = camera_prompt("tilt-up-facade", 5)
+        prompt = camera_prompt("tilt-up-ceiling", 5)
         self.assertIn("geometry", prompt.lower())
         self.assertIn("tilt-up", prompt.lower())
+
+    def test_removed_moves_are_absent_and_parallax_has_both_directions(self):
+        from cinemotion.prompts import CAMERA_MOVES, LISTED_CAMERA_MOVES, MOVE_CONTROLS
+
+        self.assertNotIn("doorway-push", CAMERA_MOVES)
+        self.assertNotIn("tilt-up-facade", CAMERA_MOVES)
+        self.assertNotIn("doorway-push", LISTED_CAMERA_MOVES)
+        self.assertNotIn("tilt-up-facade", LISTED_CAMERA_MOVES)
+        self.assertIn("foreground-parallax-left", LISTED_CAMERA_MOVES)
+        self.assertIn("foreground-parallax-right", LISTED_CAMERA_MOVES)
+        self.assertNotIn("foreground-parallax", LISTED_CAMERA_MOVES)
+        self.assertEqual(MOVE_CONTROLS["foreground-parallax-left"]["config"]["horizontal"], -3)
+        self.assertEqual(MOVE_CONTROLS["foreground-parallax-right"]["config"]["horizontal"], 3)
+        left = camera_prompt("foreground-parallax-left", 5).lower()
+        right = camera_prompt("foreground-parallax-right", 5).lower()
+        self.assertIn("sliding left", left)
+        self.assertIn("sliding right", right)
 
     def test_transition_and_timelapse_prompts(self):
         day = transition_prompt("day-to-night", 5, has_end_frame=True)

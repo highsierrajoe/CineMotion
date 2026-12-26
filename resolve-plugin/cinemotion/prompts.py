@@ -19,11 +19,11 @@ CAMERA_MOVES = {
     "hero-arc-right": "Short cinematic hero arc drifting right around the main subject.",
     "pan-left": "Slow locked-off pan to the left. Camera stays in place. Verticals stay vertical.",
     "pan-right": "Slow locked-off pan to the right. Camera stays in place. Verticals stay vertical.",
-    "tilt-up-facade": "Slow tilt-up from the entry or landscaping toward the roofline. Verticals stay straight.",
     "tilt-up-ceiling": "Slow interior tilt-up from furnishings toward ceiling details. Camera stays in place.",
     "pedestal-up": "Slow pedestal up, rising vertically while keeping the same tilt angle.",
-    "foreground-parallax": "Slow foreground parallax reveal past a nearby plant, lamp, or door casing.",
-    "doorway-push": "Slow doorway push-through into the next room with stable architecture.",
+    "foreground-parallax-left": "Slow foreground parallax reveal sliding left past a nearby plant, lamp, or door casing. Camera trucks left so the foreground object drifts rightward across frame.",
+    "foreground-parallax-right": "Slow foreground parallax reveal sliding right past a nearby plant, lamp, or door casing. Camera trucks right so the foreground object drifts leftward across frame.",
+    "foreground-parallax": "Slow foreground parallax reveal sliding left past a nearby plant, lamp, or door casing. Camera trucks left so the foreground object drifts rightward across frame.",
     "window-reveal": "Slow push toward the windows and outdoor view. Frames and muntins stay true.",
     "aerial-drone-ascend": "Slow aerial drone ascend revealing roof geometry and the lot.",
     "aerial-drone-pullback": "Slow aerial drone pull-back revealing the full home and site.",
@@ -85,19 +85,24 @@ MOVE_CONTROLS = {
     "crane-up": {"type": "simple", "config": {"vertical": 4}},
     "crane-down": {"type": "simple", "config": {"vertical": -4}},
     "pedestal-up": {"type": "simple", "config": {"vertical": 3}},
-    "tilt-up-facade": {"type": "simple", "config": {"tilt": 4}},
     "tilt-up-ceiling": {"type": "simple", "config": {"tilt": 3}},
     "pan-left": {"type": "simple", "config": {"pan": -4}},
     "pan-right": {"type": "simple", "config": {"pan": 4}},
     "aerial-drone-ascend": {"type": "simple", "config": {"vertical": 5}},
     "aerial-drone-pullback": {"type": "down_back"},
-    "doorway-push": {"type": "simple", "config": {"zoom": 5}},
     "window-reveal": {"type": "simple", "config": {"zoom": 3}},
+    "foreground-parallax-left": {"type": "simple", "config": {"horizontal": -3}},
+    "foreground-parallax-right": {"type": "simple", "config": {"horizontal": 3}},
     "foreground-parallax": {"type": "simple", "config": {"horizontal": -3}},
     "slider-reveal-kitchen": {"type": "simple", "config": {"horizontal": 3}},
     "hero-arc-left": {"type": "left_turn_forward"},
     "hero-arc-right": {"type": "right_turn_forward"},
 }
+
+
+LISTED_CAMERA_MOVES = tuple(
+    move_id for move_id in CAMERA_MOVES if move_id != "foreground-parallax"
+)
 
 
 def camera_prompt(movement, duration=5):

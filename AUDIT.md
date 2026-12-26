@@ -88,11 +88,9 @@ Recommended changes, now implemented:
 Added high-value listing and commercial moves that were missing:
 
 - Hero arc left / right
-- Tilt-up facade reveal
 - Tilt-up ceiling reveal
 - Pedestal up
-- Foreground parallax reveal
-- Doorway push-through
+- Foreground parallax left / right
 - Window-to-view reveal
 - Aerial drone ascend
 - Aerial drone pull-back
@@ -131,11 +129,11 @@ The table below describes the opt-in `camera_control` mapping. With the default 
 | Crane / Jib Descend | `camera_control` | `simple` / `vertical: -4` |
 | Pedestal Up | `camera_control` | `simple` / `vertical: 3` |
 | Pan Left / Pan Right | `camera_control` | `simple` / `pan: ±4` |
-| Tilt-Up Facade / Ceiling | `camera_control` | `simple` / `tilt: 4` or `3` |
+| Tilt-Up Ceiling | `camera_control` | `simple` / `tilt: 3` |
 | Aerial Drone Ascend | `camera_control` | `simple` / `vertical: 5` |
 | Aerial Drone Pull-Back | `camera_control` | preset `down_back` |
-| Doorway Push / Window Reveal | `camera_control` | `simple` / `zoom` |
-| Foreground Parallax / Kitchen Slider | `camera_control` | `simple` / `horizontal` |
+| Window Reveal | `camera_control` | `simple` / `zoom` |
+| Foreground Parallax Left / Right, Kitchen Slider | `camera_control` | `simple` / `horizontal` |
 | Hero Arc Left / Right | `camera_control` | presets `left_turn_forward` / `right_turn_forward` |
 | Gentle Hero Orbit CW / CCW | prompt-driven | single-axis control cannot describe an orbit; prompt keeps the arc short and geometry locked |
 

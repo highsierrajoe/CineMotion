@@ -43,6 +43,12 @@ Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`
 
 Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ == "__main__"`. The plugin locates its install directory from the script path, `inspect` frame filenames, `CINEMOTION_PLUGIN_DIR`, or the standard macOS Utility folders, then opens the UI with the Resolve-injected `resolve`, `fusion`, `fu`, `bmd`, `app`, and `comp` objects. Those names are captured at module top-level so they are found whether Resolve puts them in script locals, globals, or `builtins`. Utility scripts often inject `fu` and set `app` to Fusion, so the plugin treats `app` as Resolve only when it exposes `GetProjectManager`. If those objects are missing, it loads `fusionscript` or adds the default Resolve `Developer/Scripting/Modules` directory to `sys.path`. On Resolve 21.2 macOS, `Workspace > Scripts` may inject only `bmd`, and `bmd.scriptapp("Resolve")` can return `None` because the script host is bound to the Mac LAN IP. The plugin then calls `bmd.pinghosts()` and reconnects with that IP, and it obtains Fusion through `resolve.Fusion()`. If the UI still cannot see Resolve or Fusion, the startup error lists the host keys Resolve exposed.
 
+## UI notes
+
+- The Log box auto-scrolls so the newest status line stays visible.
+- **Stop** cancels an active generation or polling run, logs that it was stopped, and re-enables the controls.
+- **Append generated clip to the active timeline** is checked by default.
+
 ## Tests
 
 ```bash

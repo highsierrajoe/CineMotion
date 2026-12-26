@@ -93,13 +93,6 @@ const CAMERA_MOVES = [
     prompt: `Slow locked-off pan to the right. Camera stays in place and rotates horizontally. Vertical lines remain vertical. No trucking, no zoom, no handheld drift. ${STABILITY}`,
   },
   {
-    id: 'tilt-up-facade',
-    name: 'Tilt-Up Facade Reveal',
-    description: 'Tilt from entry or landscape up the facade',
-    category: 'exterior',
-    prompt: `Slow tilt-up from the entry, landscaping, or lower facade toward the roofline and sky. Vertical lines of the house stay straight. Windows, siding, and roof edges remain geometrically true. The move feels like a locked-off cinema tilt, not a handheld wander. ${STABILITY}`,
-  },
-  {
     id: 'tilt-up-ceiling',
     name: 'Tilt-Up Ceiling Reveal',
     description: 'Tilt from furnishings up to ceiling details',
@@ -114,18 +107,18 @@ const CAMERA_MOVES = [
     prompt: `Slow pedestal up: camera rises vertically while keeping the same tilt angle. More of the floor plane and tabletops become visible as the viewpoint elevates. Horizon stays level. ${STABILITY}`,
   },
   {
-    id: 'foreground-parallax',
-    name: 'Foreground Parallax Reveal',
-    description: 'Slide past a foreground object to reveal the room',
+    id: 'foreground-parallax-left',
+    name: 'Foreground Parallax Left',
+    description: 'Slide left past a foreground object',
     category: 'interior',
-    prompt: `Slow foreground parallax reveal. Camera slides so a nearby plant, lamp, railing, or door casing drifts across the foreground and uncovers the room beyond. Depth layers separate cleanly. The foreground object stays solid and does not smear. ${STABILITY}`,
+    prompt: `Slow foreground parallax reveal sliding left. Camera trucks left so a nearby plant, lamp, railing, or door casing drifts rightward across the foreground and uncovers the room beyond. Depth layers separate cleanly. The foreground object stays solid and does not smear. ${STABILITY}`,
   },
   {
-    id: 'doorway-push',
-    name: 'Doorway Push-Through',
-    description: 'Push through a doorway into the next space',
+    id: 'foreground-parallax-right',
+    name: 'Foreground Parallax Right',
+    description: 'Slide right past a foreground object',
     category: 'interior',
-    prompt: `Slow doorway push-through. Camera advances through an open doorway or arch into the next room, with the door casing passing the frame edges. The destination room stays architecturally consistent with the starting photo. No morphing of walls as the camera crosses the threshold. ${STABILITY}`,
+    prompt: `Slow foreground parallax reveal sliding right. Camera trucks right so a nearby plant, lamp, railing, or door casing drifts leftward across the foreground and uncovers the room beyond. Depth layers separate cleanly. The foreground object stays solid and does not smear. ${STABILITY}`,
   },
   {
     id: 'window-reveal',
@@ -158,9 +151,16 @@ const CAMERA_MOVES = [
 ];
 
 const MOVE_BY_ID = Object.fromEntries(CAMERA_MOVES.map((move) => [move.id, move]));
+const MOVE_ALIASES = {
+  'foreground-parallax': 'foreground-parallax-left',
+};
+
+function resolveMoveId(id) {
+  return MOVE_ALIASES[id] || id;
+}
 
 function getCameraMove(id) {
-  return MOVE_BY_ID[id] || MOVE_BY_ID['dolly-forward'];
+  return MOVE_BY_ID[resolveMoveId(id)] || MOVE_BY_ID['dolly-forward'];
 }
 
 function buildCameraPrompt({ movement, duration = 5, extra = '' } = {}) {
@@ -183,6 +183,8 @@ function listCameraMoves() {
 module.exports = {
   CAMERA_MOVES,
   STABILITY,
+  MOVE_ALIASES,
+  resolveMoveId,
   getCameraMove,
   buildCameraPrompt,
   listCameraMoves,

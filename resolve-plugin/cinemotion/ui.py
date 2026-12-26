@@ -7,12 +7,32 @@ import getpass
 import importlib.machinery
 import importlib.util
 import os
+import queue
 import sys
+import threading
 import traceback
 
 from .client import CineMotionClient
-from .prompts import CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
+from .kling import GenerationCancelled, raise_if_stopped
+from .prompts import LISTED_CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
 from .resolve_bridge import ResolveBridge, ResolveBridgeError
+
+APPEND_TO_TIMELINE_DEFAULT = True
+GENERATION_CONTROL_IDS = (
+    "Grab",
+    "Generate",
+    "Feature",
+    "Move",
+    "Transition",
+    "Season",
+    "Source",
+    "Workflow",
+    "Duration",
+    "Resolution",
+    "Mode",
+    "Model",
+    "Append",
+)
 
 MACOS_SCRIPTING_MODULES = (
     "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules"
@@ -305,6 +325,111 @@ def _dispatcher(ui, bmd=None):
     return factory(ui)
 
 
+def append_checkbox_attrs():
+    return {
+        "ID": "Append",
+        "Text": "Append generated clip to the active timeline",
+        "Checked": APPEND_TO_TIMELINE_DEFAULT,
+        "Weight": 0,
+    }
+
+
+def _item(items, widget_id):
+    if items is None:
+        return None
+    getter = getattr(items, "get", None)
+    if callable(getter):
+        try:
+            found = getter(widget_id)
+            if found is not None:
+                return found
+        except Exception:
+            pass
+    try:
+        return items[widget_id]
+    except Exception:
+        return None
+
+
+def set_widget_enabled(widget, enabled):
+    if widget is None:
+        return
+    try:
+        widget.Enabled = bool(enabled)
+        return
+    except Exception:
+        pass
+    try:
+        widget["Enabled"] = bool(enabled)
+    except Exception:
+        pass
+
+
+def set_generation_controls(items, running):
+    """Disable generation inputs while a run is active; Stop is enabled only then."""
+    for widget_id in GENERATION_CONTROL_IDS:
+        set_widget_enabled(_item(items, widget_id), not running)
+    set_widget_enabled(_item(items, "Stop"), running)
+    set_widget_enabled(_item(items, "Close"), True)
+
+
+def scroll_log_to_bottom(log_widget):
+    """Keep the newest Fusion TextEdit line visible after a log append."""
+    if log_widget is None:
+        return False
+    moved = False
+    move_cursor = getattr(log_widget, "MoveCursor", None)
+    if callable(move_cursor):
+        for args in (("End", "MoveAnchor"), ("End",)):
+            try:
+                move_cursor(*args)
+                moved = True
+                break
+            except Exception:
+                continue
+    if not moved:
+        try:
+            text = getattr(log_widget, "PlainText", "") or ""
+            log_widget.CursorPosition = len(str(text))
+            moved = True
+        except Exception:
+            pass
+        if not moved:
+            try:
+                end = getattr(log_widget, "End", None)
+                if callable(end):
+                    end(False)
+                    moved = True
+            except Exception:
+                pass
+    ensure = getattr(log_widget, "EnsureCursorVisible", None)
+    if callable(ensure):
+        try:
+            ensure()
+            moved = True
+        except Exception:
+            pass
+    return moved
+
+
+def append_log_line(log_widget, message):
+    """Append a log line and scroll the Fusion TextEdit to the newest entry."""
+    text = str(message)
+    appended = False
+    append = getattr(log_widget, "Append", None)
+    if callable(append):
+        try:
+            append(text)
+            appended = True
+        except Exception:
+            appended = False
+    if not appended:
+        current = getattr(log_widget, "PlainText", None) or ""
+        log_widget.PlainText = (str(current) + "\n" + text).strip()
+    scroll_log_to_bottom(log_widget)
+    return getattr(log_widget, "PlainText", text)
+
+
 def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None, resolve=None):
     resolve = _get_resolve(resolve, app=app, bmd=bmd)
     fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd, resolve=resolve)
@@ -353,7 +478,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     ui = fusion.UIManager
     dispatcher = _dispatcher(ui, bmd=bmd)
 
-    camera_ids = list(CAMERA_MOVES.keys())
+    camera_ids = list(LISTED_CAMERA_MOVES)
     transition_ids = list(TRANSITIONS.keys())
     season_ids = list(SEASON_PAIRS.keys())
 
@@ -396,13 +521,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     ui.Label({"Text": "Kling model", "Weight": 0.3}),
                     ui.ComboBox({"ID": "Model", "Weight": 0.7}),
                 ]),
-                ui.CheckBox({"ID": "Append", "Text": "Append generated clip to the active timeline", "Weight": 0}),
+                ui.CheckBox(append_checkbox_attrs()),
                 ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1}),
                 ui.HGroup({"Weight": 0}, [
                     ui.Button({"ID": "Grab", "Text": "Grab Frames"}),
                     ui.Button({"ID": "Generate", "Text": "Generate"}),
+                    ui.Button({"ID": "Stop", "Text": "Stop", "Enabled": False}),
                     ui.Button({"ID": "Close", "Text": "Close"}),
                 ]),
+                ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
             ]),
         ],
     )
@@ -418,14 +545,106 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     items["Resolution"].AddItems(["480p", "720p", "1080p", "4k"])
     items["Mode"].AddItems(["pro", "standard"])
     items["Model"].AddItems(["kling-4.0", "kling-4.5-preview", "kling-4.0-flash", "kling-3.0", "kling-v3", "kling-2.6"])
+    items["Append"].Checked = APPEND_TO_TIMELINE_DEFAULT
+    set_generation_controls(items, running=False)
 
-    state = {"before": None, "after": None}
+    state = {
+        "before": None,
+        "after": None,
+        "running": False,
+        "stop": threading.Event(),
+        "events": queue.Queue(),
+        "worker": None,
+        "timer": None,
+    }
 
     def log(message):
-        current = items["Log"].PlainText or ""
-        items["Log"].PlainText = (current + "\n" + message).strip()
+        append_log_line(items["Log"], message)
+
+    def snapshot_generate_request():
+        feature = items["Feature"].CurrentText
+        workflow = items["Workflow"].CurrentText
+        source = items["Source"].CurrentText
+        end_path = state["after"] if workflow == "two-frame" or source in {"in-out", "selected-clips"} else None
+        move = items["Move"].CurrentText
+        transition = items["Transition"].CurrentText
+        return {
+            "start_path": state["before"],
+            "end_path": end_path,
+            "feature": feature,
+            "duration": int(items["Duration"].CurrentText),
+            "resolution": items["Resolution"].CurrentText,
+            "mode": items["Mode"].CurrentText,
+            "model": items["Model"].CurrentText,
+            "movement": move,
+            "transition": transition,
+            "season_pair": items["Season"].CurrentText,
+            "workflow": workflow,
+            "append": bool(items["Append"].Checked),
+            "dest_name": f"{feature}-{move or transition}.mp4",
+        }
+
+    def finish_run():
+        state["running"] = False
+        timer = state.get("timer")
+        if timer is not None:
+            try:
+                timer.Stop()
+            except Exception:
+                pass
+        set_generation_controls(items, running=False)
+
+    def drain_events():
+        finished = False
+        while True:
+            try:
+                kind, payload = state["events"].get_nowait()
+            except queue.Empty:
+                break
+            if kind == "log":
+                log(payload)
+            elif kind == "done":
+                log(payload)
+                finished = True
+            elif kind == "stopped":
+                log("Generation stopped")
+                finished = True
+            elif kind == "error":
+                error, details = payload
+                log(f"Generate failed: {error}")
+                if details:
+                    log(details)
+                finished = True
+        if finished:
+            finish_run()
+        return finished
+
+    def schedule_pump():
+        pump = _item(items, "Pump")
+        queue_event = getattr(pump, "QueueEvent", None) if pump is not None else None
+        if callable(queue_event):
+            try:
+                queue_event("Clicked", {"tick": True})
+                return True
+            except Exception:
+                return False
+        return False
+
+    def start_progress_pump():
+        timer_factory = getattr(ui, "Timer", None)
+        if callable(timer_factory):
+            try:
+                timer = timer_factory({"ID": "CineMotionPoll", "Interval": 200, "SingleShot": False})
+                state["timer"] = timer
+                timer.Start()
+                return
+            except Exception:
+                state["timer"] = None
+        schedule_pump()
 
     def grab(_event=None):
+        if state["running"]:
+            return
         try:
             folder = os.path.join(bridge.output_dir(), "frames")
             source = items["Source"].CurrentText
@@ -450,51 +669,101 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             log(f"Grab failed: {error}")
 
     def generate(_event=None):
+        if state["running"]:
+            return
         try:
             if not state["before"]:
                 grab()
             if not state["before"]:
                 raise ResolveBridgeError("Grab a source frame first")
-            feature = items["Feature"].CurrentText
-            workflow = items["Workflow"].CurrentText
-            end_path = state["after"] if workflow == "two-frame" or items["Source"].CurrentText in {"in-out", "selected-clips"} else None
-            client = CineMotionClient()
-            log("Submitting generation...")
-
-            def progress(task):
-                log(f"Status: {task.get('status')} ({task.get('progress', '')})")
-
-            result = client.generate(
-                start_path=state["before"],
-                end_path=end_path,
-                feature=feature,
-                duration=int(items["Duration"].CurrentText),
-                resolution=items["Resolution"].CurrentText,
-                mode=items["Mode"].CurrentText,
-                model=items["Model"].CurrentText,
-                movement=items["Move"].CurrentText,
-                transition=items["Transition"].CurrentText,
-                season_pair=items["Season"].CurrentText,
-                workflow=workflow,
-                on_progress=progress,
-            )
-            video_url = result.get("videoUrl")
-            if not video_url:
-                raise RuntimeError(result.get("error") or "No video URL returned")
-            dest = os.path.join(bridge.output_dir(), f"{feature}-{items['Move'].CurrentText or items['Transition'].CurrentText}.mp4")
-            client.download_video(video_url, dest)
-            bridge.import_clip(dest, append=bool(items["Append"].Checked))
-            log(f"Imported {dest} into the CineMotion bin")
+            request = snapshot_generate_request()
         except Exception as error:
             log(f"Generate failed: {error}")
             log(traceback.format_exc())
+            return
+
+        state["running"] = True
+        state["stop"].clear()
+        set_generation_controls(items, running=True)
+        log("Submitting generation...")
+
+        def progress(task):
+            state["events"].put(("log", f"Status: {task.get('status')} ({task.get('progress', '')})"))
+
+        def worker():
+            try:
+                client = CineMotionClient()
+                result = client.generate(
+                    start_path=request["start_path"],
+                    end_path=request["end_path"],
+                    feature=request["feature"],
+                    duration=request["duration"],
+                    resolution=request["resolution"],
+                    mode=request["mode"],
+                    model=request["model"],
+                    movement=request["movement"],
+                    transition=request["transition"],
+                    season_pair=request["season_pair"],
+                    workflow=request["workflow"],
+                    on_progress=progress,
+                    should_stop=state["stop"].is_set,
+                )
+                raise_if_stopped(state["stop"].is_set)
+                video_url = result.get("videoUrl")
+                if not video_url:
+                    raise RuntimeError(result.get("error") or "No video URL returned")
+                dest = os.path.join(bridge.output_dir(), request["dest_name"])
+                client.download_video(video_url, dest, should_stop=state["stop"].is_set)
+                raise_if_stopped(state["stop"].is_set)
+                bridge.import_clip(dest, append=request["append"])
+                state["events"].put(("done", f"Imported {dest} into the CineMotion bin"))
+            except GenerationCancelled:
+                state["events"].put(("stopped", None))
+            except Exception as error:
+                if state["stop"].is_set():
+                    state["events"].put(("stopped", None))
+                else:
+                    state["events"].put(("error", (error, traceback.format_exc())))
+
+        worker_thread = threading.Thread(target=worker, name="CineMotionGenerate", daemon=True)
+        state["worker"] = worker_thread
+        worker_thread.start()
+        start_progress_pump()
+
+    def stop(_event=None):
+        if not state["running"]:
+            return
+        state["stop"].set()
+        log("Stopping generation...")
+
+    def on_timeout(_event=None):
+        drain_events()
+
+    def pump(_event=None):
+        if drain_events():
+            return
+        if state["running"]:
+            schedule_pump()
 
     def close(_event=None):
+        if state["running"]:
+            state["stop"].set()
+        finish_run()
         dispatcher.ExitLoop()
+
+    try:
+        dispatcher.On.Timeout = on_timeout
+    except Exception:
+        try:
+            dispatcher.On["Timeout"] = on_timeout
+        except Exception:
+            pass
 
     window.On.CineMotionWin.Close = close
     window.On.Grab.Clicked = grab
     window.On.Generate.Clicked = generate
+    window.On.Stop.Clicked = stop
+    window.On.Pump.Clicked = pump
     window.On.Close.Clicked = close
     window.Show()
     dispatcher.RunLoop()
