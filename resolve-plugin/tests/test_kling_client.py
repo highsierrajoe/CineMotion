@@ -218,6 +218,44 @@ class PromptTests(unittest.TestCase):
         self.assertIn("sliding left", left)
         self.assertIn("sliding right", right)
 
+    def test_ascending_dolly_push_in_is_listed_with_forward_up_control(self):
+        from cinemotion.prompts import CAMERA_MOVES, LISTED_CAMERA_MOVES, MOVE_CONTROLS
+
+        self.assertIn("ascending-dolly-push-in", CAMERA_MOVES)
+        self.assertIn("ascending-dolly-push-in", LISTED_CAMERA_MOVES)
+        self.assertEqual(MOVE_CONTROLS["ascending-dolly-push-in"]["type"], "forward_up")
+        prompt = camera_prompt("ascending-dolly-push-in", 5).lower()
+        self.assertIn("ascending dolly push-in", prompt)
+        self.assertIn("forward", prompt)
+        self.assertIn("craning or booming upward", prompt)
+        self.assertIn("geometry", prompt)
+
+    def test_ascending_dolly_push_in_sends_forward_up_camera_control(self):
+        calls = []
+
+        def opener(request, timeout=60):
+            body = json.loads(request.data.decode())
+            calls.append((request.full_url, body))
+            return FakeResponse({"code": 0, "data": {"task_id": "rise-1", "task_status": "submitted"}})
+
+        previous = os.environ.get("KLING_CAMERA_CONTROL")
+        os.environ["KLING_CAMERA_CONTROL"] = "auto"
+        client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener)
+        try:
+            task_id = client.create_image_to_video(
+                "startb64", "ascending dolly push-in", duration=5, resolution="1080p",
+                feature="camera", movement="ascending-dolly-push-in",
+            )
+        finally:
+            if previous is None:
+                os.environ.pop("KLING_CAMERA_CONTROL", None)
+            else:
+                os.environ["KLING_CAMERA_CONTROL"] = previous
+        self.assertEqual(task_id, "rise-1")
+        self.assertTrue(calls[0][0].endswith("/v1/videos/image2video"))
+        self.assertEqual(calls[0][1]["camera_control"]["type"], "forward_up")
+        self.assertNotIn("config", calls[0][1]["camera_control"])
+
     def test_transition_and_timelapse_prompts(self):
         day = transition_prompt("day-to-night", 5, has_end_frame=True)
         self.assertIn("end frame", day)

@@ -24,6 +24,7 @@ const MOVE_CONTROLS = {
   'dolly-right': { type: 'simple', config: { horizontal: 4 }, axis: 'horizontal' },
   'crane-up': { type: 'simple', config: { vertical: 4 }, axis: 'vertical' },
   'crane-down': { type: 'simple', config: { vertical: -4 }, axis: 'vertical' },
+  'ascending-dolly-push-in': { type: 'forward_up', axis: 'preset' },
   'pedestal-up': { type: 'simple', config: { vertical: 3 }, axis: 'vertical' },
   'tilt-up-ceiling': { type: 'simple', config: { tilt: 3 }, axis: 'tilt' },
   'pan-left': { type: 'simple', config: { pan: -4 }, axis: 'pan' },

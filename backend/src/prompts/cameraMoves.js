@@ -51,6 +51,13 @@ const CAMERA_MOVES = [
     prompt: `Slow crane or jib descend from a slightly elevated angle toward eye level. Camera lowers smoothly, bringing furniture faces and floor materials into a more intimate view. Ceiling area reduces naturally as the camera settles. ${STABILITY}`,
   },
   {
+    id: 'ascending-dolly-push-in',
+    name: 'Ascending Dolly Push-In',
+    description: 'Push in while rising to reveal volume',
+    category: 'interior',
+    prompt: `Slow cinematic ascending dolly push-in. Camera glides forward on a straight track while simultaneously craning or booming upward. The hero subject grows slightly larger as more ceiling, pendants, and upper millwork come into view. Foreground edges widen gently with physically plausible parallax. No zoom-lens pumping, no tilt-only fake rise, and no warped bird's-eye view. ${STABILITY}`,
+  },
+  {
     id: 'orbit-clockwise',
     name: 'Gentle Hero Orbit CW',
     description: 'Short clockwise arc around the hero',

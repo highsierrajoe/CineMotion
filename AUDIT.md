@@ -96,6 +96,7 @@ Added high-value listing and commercial moves that were missing:
 - Aerial drone pull-back
 - Kitchen island slider
 - Pan left / pan right
+- Ascending dolly push-in
 
 The original eight IDs remain so existing habits still work, with rewritten prompts. Pan left and pan right were added because the old app had no dedicated pan, and pans were being confused with lateral trucks.
 
@@ -135,6 +136,7 @@ The table below describes the opt-in `camera_control` mapping. With the default 
 | Window Reveal | `camera_control` | `simple` / `zoom` |
 | Foreground Parallax Left / Right, Kitchen Slider | `camera_control` | `simple` / `horizontal` |
 | Hero Arc Left / Right | `camera_control` | presets `left_turn_forward` / `right_turn_forward` |
+| Ascending Dolly Push-In | `camera_control` | preset `forward_up` |
 | Gentle Hero Orbit CW / CCW | prompt-driven | single-axis control cannot describe an orbit; prompt keeps the arc short and geometry locked |
 
 Every camera-move request also sends this negative prompt: warped walls, bent vertical lines, melting architecture, morphing furniture, fisheye distortion, handheld shake, jump cuts, invented rooms, changing floor plan, flickering geometry.
