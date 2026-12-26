@@ -159,13 +159,13 @@ def report_startup_error(error, fusion=None, bmd=None, fu=None, app=None):
         print(f"CineMotion could not show an error dialog: {dialog_error}", file=sys.stderr)
 
 
-def launch_plugin(resolve=None, fusion=None, bmd=None, app=None, plugin_dir=None, fu=None):
+def launch_plugin(resolve=None, fusion=None, bmd=None, app=None, plugin_dir=None, fu=None, diagnostics=None):
     """Load user env, then open the Resolve UI with injected Fusion globals."""
     if plugin_dir and plugin_dir not in sys.path:
         sys.path.insert(0, plugin_dir)
     load_user_env()
     try:
         from .ui import run_ui
-        run_ui(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu)
+        run_ui(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu, diagnostics=diagnostics)
     except Exception as error:
         report_startup_error(error, fusion=fusion, bmd=bmd, fu=fu, app=app)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import importlib.machinery
 import importlib.util
 import os
@@ -126,18 +127,32 @@ def _scriptapp(module, name):
         return None
 
 
+def _builtin_injected(name):
+    return getattr(builtins, name, None)
+
+
 def _get_resolve(resolve=None, app=None, bmd=None):
     if resolve is not None:
         return resolve
     if _looks_like_resolve(app):
         return app
+    builtin_resolve = _builtin_injected("resolve")
+    if builtin_resolve is not None:
+        return builtin_resolve
+    builtin_app = _builtin_injected("app")
+    if _looks_like_resolve(builtin_app):
+        return builtin_app
     found = _scriptapp(bmd, "Resolve")
     if found:
         return found
-    found = _scriptapp(_load_script_module(bmd), "Resolve")
+    builtin_bmd = bmd if bmd is not None else _builtin_injected("bmd")
+    found = _scriptapp(builtin_bmd, "Resolve")
     if found:
         return found
-    return globals().get("resolve")
+    found = _scriptapp(_load_script_module(builtin_bmd), "Resolve")
+    if found:
+        return found
+    return globals().get("resolve") or _builtin_injected("resolve")
 
 
 def _get_fusion(fusion=None, fu=None, app=None, bmd=None):
@@ -147,19 +162,35 @@ def _get_fusion(fusion=None, fu=None, app=None, bmd=None):
         return fu
     if _looks_like_fusion(app) and not _looks_like_resolve(app):
         return app
+    builtin_fusion = _builtin_injected("fusion")
+    if builtin_fusion is not None:
+        return builtin_fusion
+    builtin_fu = _builtin_injected("fu")
+    if builtin_fu is not None:
+        return builtin_fu
+    builtin_app = _builtin_injected("app")
+    if _looks_like_fusion(builtin_app) and not _looks_like_resolve(builtin_app):
+        return builtin_app
     found = _scriptapp(bmd, "Fusion")
     if found:
         return found
-    found = _scriptapp(_load_script_module(bmd), "Fusion")
+    builtin_bmd = bmd if bmd is not None else _builtin_injected("bmd")
+    found = _scriptapp(builtin_bmd, "Fusion")
     if found:
         return found
-    return globals().get("fusion") or globals().get("fu")
+    found = _scriptapp(_load_script_module(builtin_bmd), "Fusion")
+    if found:
+        return found
+    return globals().get("fusion") or globals().get("fu") or _builtin_injected("fusion") or _builtin_injected("fu")
 
 
 def _get_bmd(bmd=None):
     if bmd is not None:
         return bmd
-    return globals().get("bmd")
+    found = globals().get("bmd")
+    if found is not None:
+        return found
+    return _builtin_injected("bmd")
 
 
 def _dispatcher(ui, bmd=None):
@@ -205,14 +236,17 @@ def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None):
     return True
 
 
-def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None):
+def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=None):
     resolve = _get_resolve(resolve, app=app, bmd=bmd)
     fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd)
     if not resolve or not fusion:
-        raise ResolveBridgeError(
+        message = (
             "Launch this script from DaVinci Resolve Studio: Workspace > Scripts > CineMotion "
             f"(resolve={bool(resolve)}, fusion={bool(fusion)})"
         )
+        if diagnostics:
+            message = f"{message} {diagnostics}"
+        raise ResolveBridgeError(message)
 
     bridge = ResolveBridge(resolve)
     ui = fusion.UIManager
