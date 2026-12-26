@@ -2,40 +2,158 @@
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import os
+import sys
 import traceback
 
 from .client import CineMotionClient
 from .prompts import CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
 from .resolve_bridge import ResolveBridge, ResolveBridgeError
 
+MACOS_SCRIPTING_MODULES = (
+    "/Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules"
+)
+MACOS_FUSIONSCRIPT = (
+    "/Applications/DaVinci Resolve/DaVinci Resolve.app/Contents/Libraries/Fusion/fusionscript.so"
+)
 
-def _get_resolve(resolve=None, app=None):
+
+def _scripting_module_dirs():
+    dirs = [
+        MACOS_SCRIPTING_MODULES,
+        os.path.join(
+            os.path.expanduser("~"),
+            "Library/Application Support/Blackmagic Design/DaVinci Resolve/Developer/Scripting/Modules",
+        ),
+        os.path.join(
+            os.environ.get("PROGRAMDATA", r"C:\ProgramData"),
+            "Blackmagic Design",
+            "DaVinci Resolve",
+            "Support",
+            "Developer",
+            "Scripting",
+            "Modules",
+        ),
+        "/opt/resolve/Developer/Scripting/Modules",
+        "/home/resolve/Developer/Scripting/Modules",
+    ]
+    resolve_api = os.environ.get("RESOLVE_SCRIPT_API")
+    if resolve_api:
+        dirs.append(os.path.join(resolve_api, "Modules"))
+    return dirs
+
+
+def _ensure_scripting_modules_on_path():
+    for directory in _scripting_module_dirs():
+        if directory and os.path.isdir(directory) and directory not in sys.path:
+            sys.path.insert(0, directory)
+
+
+def _fusionscript_lib_paths():
+    return [
+        MACOS_FUSIONSCRIPT,
+        r"C:\Program Files\Blackmagic Design\DaVinci Resolve\fusionscript.dll",
+        "/opt/resolve/libs/Fusion/fusionscript.so",
+    ]
+
+
+def _module_has_scripting(module):
+    return module is not None and (
+        callable(getattr(module, "scriptapp", None)) or callable(getattr(module, "UIDispatcher", None))
+    )
+
+
+def _load_fusionscript_extension():
+    for path in _fusionscript_lib_paths():
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            loader = importlib.machinery.ExtensionFileLoader("fusionscript", path)
+            spec = importlib.util.spec_from_loader("fusionscript", loader)
+            if spec is None:
+                continue
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+            sys.modules["fusionscript"] = module
+            return module
+        except Exception:
+            continue
+    return None
+
+
+def _load_script_module(bmd=None):
+    """Return a Resolve/Fusion scripting module from injected or local sources."""
+    if bmd is not None and callable(getattr(bmd, "scriptapp", None)):
+        return bmd
+    try:
+        import fusionscript
+        if _module_has_scripting(fusionscript):
+            return fusionscript
+    except Exception:
+        pass
+    try:
+        _ensure_scripting_modules_on_path()
+        import DaVinciResolveScript as dvr
+        if _module_has_scripting(dvr):
+            return dvr
+    except Exception:
+        pass
+    loaded = _load_fusionscript_extension()
+    if _module_has_scripting(loaded):
+        return loaded
+    if _module_has_scripting(bmd):
+        return bmd
+    return None
+
+
+def _looks_like_resolve(obj):
+    return obj is not None and callable(getattr(obj, "GetProjectManager", None))
+
+
+def _looks_like_fusion(obj):
+    return obj is not None and getattr(obj, "UIManager", None) is not None
+
+
+def _scriptapp(module, name):
+    getter = getattr(module, "scriptapp", None) if module is not None else None
+    if not callable(getter):
+        return None
+    try:
+        return getter(name)
+    except Exception:
+        return None
+
+
+def _get_resolve(resolve=None, app=None, bmd=None):
     if resolve is not None:
         return resolve
-    if app is not None:
+    if _looks_like_resolve(app):
         return app
-    try:
-        import DaVinciResolveScript as dvr
-        found = dvr.scriptapp("Resolve")
-        if found:
-            return found
-    except Exception:
-        pass
-    return globals().get("resolve") or globals().get("app")
+    found = _scriptapp(bmd, "Resolve")
+    if found:
+        return found
+    found = _scriptapp(_load_script_module(bmd), "Resolve")
+    if found:
+        return found
+    return globals().get("resolve")
 
 
-def _get_fusion(fusion=None):
+def _get_fusion(fusion=None, fu=None, app=None, bmd=None):
     if fusion is not None:
         return fusion
-    try:
-        import DaVinciResolveScript as dvr
-        found = dvr.scriptapp("Fusion")
-        if found:
-            return found
-    except Exception:
-        pass
-    return globals().get("fusion")
+    if fu is not None:
+        return fu
+    if _looks_like_fusion(app) and not _looks_like_resolve(app):
+        return app
+    found = _scriptapp(bmd, "Fusion")
+    if found:
+        return found
+    found = _scriptapp(_load_script_module(bmd), "Fusion")
+    if found:
+        return found
+    return globals().get("fusion") or globals().get("fu")
 
 
 def _get_bmd(bmd=None):
@@ -46,14 +164,18 @@ def _get_bmd(bmd=None):
 
 def _dispatcher(ui, bmd=None):
     bmd_mod = _get_bmd(bmd)
-    if bmd_mod is not None:
-        return bmd_mod.UIDispatcher(ui)
-    import DaVinciResolveScript as dvr
-    return dvr.UIDispatcher(ui)
+    factory = getattr(bmd_mod, "UIDispatcher", None) if bmd_mod is not None else None
+    if callable(factory):
+        return factory(ui)
+    module = _load_script_module(bmd_mod)
+    factory = getattr(module, "UIDispatcher", None) if module is not None else None
+    if not callable(factory):
+        raise ResolveBridgeError("Could not create a Fusion UI dispatcher")
+    return factory(ui)
 
 
-def show_startup_error(message, fusion=None, bmd=None):
-    fusion = _get_fusion(fusion)
+def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None):
+    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd)
     if not fusion or not getattr(fusion, "UIManager", None):
         return False
     ui = fusion.UIManager
@@ -83,11 +205,14 @@ def show_startup_error(message, fusion=None, bmd=None):
     return True
 
 
-def run_ui(resolve=None, fusion=None, bmd=None, app=None):
-    resolve = _get_resolve(resolve, app=app)
-    fusion = _get_fusion(fusion)
+def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None):
+    resolve = _get_resolve(resolve, app=app, bmd=bmd)
+    fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd)
     if not resolve or not fusion:
-        raise ResolveBridgeError("Launch this script from DaVinci Resolve Studio: Workspace > Scripts > CineMotion")
+        raise ResolveBridgeError(
+            "Launch this script from DaVinci Resolve Studio: Workspace > Scripts > CineMotion "
+            f"(resolve={bool(resolve)}, fusion={bool(fusion)})"
+        )
 
     bridge = ResolveBridge(resolve)
     ui = fusion.UIManager

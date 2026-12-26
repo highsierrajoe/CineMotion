@@ -98,7 +98,7 @@ def should_launch(module_globals=None):
     skip = os.environ.get("CINEMOTION_SKIP_LAUNCH", "").strip().lower()
     if skip in {"1", "true", "yes"}:
         return False
-    if any(module_globals.get(name) is not None for name in ("resolve", "fusion", "bmd", "app")):
+    if any(module_globals.get(name) is not None for name in ("resolve", "fusion", "fu", "bmd", "app")):
         return True
     name = module_globals.get("__name__")
     if name == "CineMotion":
@@ -147,25 +147,25 @@ def load_user_env(path=None, environ=None):
     return loaded
 
 
-def report_startup_error(error, fusion=None, bmd=None):
+def report_startup_error(error, fusion=None, bmd=None, fu=None, app=None):
     """Log a startup failure and show a Resolve dialog when UIManager is available."""
     message = f"CineMotion failed to start: {error}"
     traceback.print_exc()
     print(message, file=sys.stderr)
     try:
         from .ui import show_startup_error
-        show_startup_error(message, fusion=fusion, bmd=bmd)
+        show_startup_error(message, fusion=fusion, bmd=bmd, fu=fu, app=app)
     except Exception as dialog_error:
         print(f"CineMotion could not show an error dialog: {dialog_error}", file=sys.stderr)
 
 
-def launch_plugin(resolve=None, fusion=None, bmd=None, app=None, plugin_dir=None):
+def launch_plugin(resolve=None, fusion=None, bmd=None, app=None, plugin_dir=None, fu=None):
     """Load user env, then open the Resolve UI with injected Fusion globals."""
     if plugin_dir and plugin_dir not in sys.path:
         sys.path.insert(0, plugin_dir)
     load_user_env()
     try:
         from .ui import run_ui
-        run_ui(resolve=resolve, fusion=fusion, bmd=bmd, app=app)
+        run_ui(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu)
     except Exception as error:
-        report_startup_error(error, fusion=fusion, bmd=bmd)
+        report_startup_error(error, fusion=fusion, bmd=bmd, fu=fu, app=app)

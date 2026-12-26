@@ -41,7 +41,7 @@ Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`
 1. Open DaVinci Resolve Studio from the Dock, Finder, or Terminal.
 2. Choose **Workspace > Scripts > CineMotion**.
 
-Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ == "__main__"`. The plugin locates its install directory from the script path, `inspect` frame filenames, `CINEMOTION_PLUGIN_DIR`, or the standard macOS Utility folders, then opens the UI with the Resolve-injected `resolve`, `fusion`, `bmd`, and `app` objects.
+Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ == "__main__"`. The plugin locates its install directory from the script path, `inspect` frame filenames, `CINEMOTION_PLUGIN_DIR`, or the standard macOS Utility folders, then opens the UI with the Resolve-injected `resolve`, `fusion`, `fu`, `bmd`, and `app` objects. Utility scripts often inject `fu` and set `app` to Fusion, so the plugin treats `app` as Resolve only when it exposes `GetProjectManager`. If those objects are missing, it loads `fusionscript` or adds the default Resolve `Developer/Scripting/Modules` directory to `sys.path`.
 
 ## Tests
 
