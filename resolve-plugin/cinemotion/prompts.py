@@ -1,0 +1,141 @@
+"""Local prompt templates used when the CineMotion backend is unavailable."""
+
+STABILITY = (
+    "Preserve architectural geometry: walls stay planar, verticals stay vertical, "
+    "windows and door frames stay rectangular. Furniture and millwork remain rigid. "
+    "Keep original lighting, color temperature, and materials. Slow stabilized cinematic motion."
+)
+
+CAMERA_MOVES = {
+    "dolly-forward": "Slow cinematic dolly push-in toward the main subject on a straight track.",
+    "dolly-backward": "Slow cinematic pull-back that reveals the full room and spatial context.",
+    "dolly-left": "Slow lateral slider to the left with natural parallax and a level horizon.",
+    "dolly-right": "Slow lateral slider to the right with natural parallax and a level horizon.",
+    "crane-up": "Slow crane or jib rise revealing ceiling volume without warping architecture.",
+    "crane-down": "Slow crane or jib descend toward eye level and furniture faces.",
+    "orbit-clockwise": "Gentle clockwise hero arc of 20 to 35 degrees, not a full 360.",
+    "orbit-counter": "Gentle counter-clockwise hero arc of 20 to 35 degrees, not a full 360.",
+    "hero-arc-left": "Short cinematic hero arc drifting left around the main subject.",
+    "hero-arc-right": "Short cinematic hero arc drifting right around the main subject.",
+    "pan-left": "Slow locked-off pan to the left. Camera stays in place. Verticals stay vertical.",
+    "pan-right": "Slow locked-off pan to the right. Camera stays in place. Verticals stay vertical.",
+    "tilt-up-facade": "Slow tilt-up from the entry or landscaping toward the roofline. Verticals stay straight.",
+    "tilt-up-ceiling": "Slow interior tilt-up from furnishings toward ceiling details. Camera stays in place.",
+    "pedestal-up": "Slow pedestal up, rising vertically while keeping the same tilt angle.",
+    "foreground-parallax": "Slow foreground parallax reveal past a nearby plant, lamp, or door casing.",
+    "doorway-push": "Slow doorway push-through into the next room with stable architecture.",
+    "window-reveal": "Slow push toward the windows and outdoor view. Frames and muntins stay true.",
+    "aerial-drone-ascend": "Slow aerial drone ascend revealing roof geometry and the lot.",
+    "aerial-drone-pullback": "Slow aerial drone pull-back revealing the full home and site.",
+    "slider-reveal-kitchen": "Slow slider along the kitchen island revealing cabinetry and depth.",
+}
+
+TRANSITIONS = {
+    "day-to-night": (
+        "Photorealistic day-to-night transition. Sky deepens through sunset into blue hour. "
+        "Warm interior and exterior lights turn on. Architecture stays identical."
+    ),
+    "virtual-staging": (
+        "Photorealistic virtual staging transition. The room fills with tasteful luxury furniture "
+        "in correct perspective. Architecture stays unchanged."
+    ),
+    "pond-fill": (
+        "Photorealistic dry pond filling with clear water, then gentle ripples and reflections. "
+        "Hardscape stays stable."
+    ),
+    "seasons": (
+        "Photorealistic seasonal transition. Foliage, lawn, and sky lighting shift while the house stays identical."
+    ),
+    "custom": "Seamless photorealistic transition from the start frame to the end frame with locked framing.",
+}
+
+SEASON_PAIRS = {
+    "summer-autumn": "Shift from summer to autumn.",
+    "autumn-winter": "Shift from autumn to winter.",
+    "winter-spring": "Shift from winter to spring.",
+    "spring-summer": "Shift from spring to summer.",
+    "summer-winter": "Shift from summer to winter.",
+    "winter-summer": "Shift from winter to summer.",
+}
+
+TIMELAPSE = (
+    "Photorealistic interior sunlit timelapse. Natural window light slowly travels across the room. "
+    "Soft-edged shadows glide smoothly over floors, walls, and furniture. "
+    "Room geometry and decor remain completely stable. No camera move, no warping, no morphing."
+)
+
+END_FRAME_PROMPTS = {
+    "day-to-night": "Same camera angle, transformed to twilight with warm window and landscape lights on.",
+    "virtual-staging": "Same empty room and camera angle, now tastefully staged as a luxury interior.",
+    "pond-fill": "Same pond and camera angle, now filled with clear rippling water.",
+    "seasons": "Same property and camera angle in the target season. Change foliage and seasonal light only.",
+}
+
+
+NEGATIVE_PROMPT = (
+    "warped walls, bent vertical lines, melting architecture, morphing furniture, "
+    "fisheye distortion, handheld shake, jump cuts, invented rooms, flickering geometry"
+)
+
+MOVE_CONTROLS = {
+    "dolly-forward": {"type": "simple", "config": {"zoom": 4}},
+    "dolly-backward": {"type": "simple", "config": {"zoom": -4}},
+    "dolly-left": {"type": "simple", "config": {"horizontal": -4}},
+    "dolly-right": {"type": "simple", "config": {"horizontal": 4}},
+    "crane-up": {"type": "simple", "config": {"vertical": 4}},
+    "crane-down": {"type": "simple", "config": {"vertical": -4}},
+    "pedestal-up": {"type": "simple", "config": {"vertical": 3}},
+    "tilt-up-facade": {"type": "simple", "config": {"tilt": 4}},
+    "tilt-up-ceiling": {"type": "simple", "config": {"tilt": 3}},
+    "pan-left": {"type": "simple", "config": {"pan": -4}},
+    "pan-right": {"type": "simple", "config": {"pan": 4}},
+    "aerial-drone-ascend": {"type": "simple", "config": {"vertical": 5}},
+    "aerial-drone-pullback": {"type": "down_back"},
+    "doorway-push": {"type": "simple", "config": {"zoom": 5}},
+    "window-reveal": {"type": "simple", "config": {"zoom": 3}},
+    "foreground-parallax": {"type": "simple", "config": {"horizontal": -3}},
+    "slider-reveal-kitchen": {"type": "simple", "config": {"horizontal": 3}},
+    "hero-arc-left": {"type": "left_turn_forward"},
+    "hero-arc-right": {"type": "right_turn_forward"},
+}
+
+
+def camera_prompt(movement, duration=5):
+    move = CAMERA_MOVES.get(movement, CAMERA_MOVES["dolly-forward"])
+    return (
+        f"{move} {STABILITY} Duration {duration} seconds, 24fps cinematic real-estate look. "
+        f"Avoid: {NEGATIVE_PROMPT}."
+    )
+
+
+def transition_prompt(transition, duration=5, season_pair="summer-autumn", custom="", has_end_frame=False):
+    prompt = TRANSITIONS.get(transition, TRANSITIONS["custom"])
+    if transition == "seasons":
+        prompt = f"{prompt} {SEASON_PAIRS.get(season_pair, SEASON_PAIRS['summer-autumn'])}"
+    if transition == "custom" and custom:
+        prompt = custom
+    if has_end_frame:
+        prompt = f"{prompt} Begin exactly on the start frame and finish exactly on the end frame."
+    return f"{prompt} Duration {duration} seconds."
+
+
+def timelapse_prompt(duration=10):
+    return f"{TIMELAPSE} Duration {duration} seconds."
+
+
+def end_frame_prompt(transition, season_pair="summer-autumn", custom=""):
+    if transition == "custom":
+        return custom
+    prompt = END_FRAME_PROMPTS.get(transition, "")
+    if transition == "seasons":
+        prompt = f"{prompt} {SEASON_PAIRS.get(season_pair, '')}".strip()
+    return prompt
+
+
+def build_prompt(feature, duration=5, movement="dolly-forward", transition="day-to-night",
+                 season_pair="summer-autumn", custom="", has_end_frame=False):
+    if feature == "transition":
+        return transition_prompt(transition, duration, season_pair, custom, has_end_frame)
+    if feature == "timelapse":
+        return timelapse_prompt(duration)
+    return camera_prompt(movement, duration)

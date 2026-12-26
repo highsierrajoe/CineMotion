@@ -1,0 +1,122 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { listCameraMoves, buildCameraPrompt } = require('../src/prompts/cameraMoves');
+const { buildTransitionPrompt, buildEndFramePrompt, listTransitions } = require('../src/prompts/transitions');
+const { buildTimelapsePrompt } = require('../src/prompts/timelapse');
+const { createClaudeClient, PromptModelError } = require('../src/providers/claude');
+const { planCameraRequest, getMoveControl } = require('../src/cameraControl');
+
+describe('prompt builders', () => {
+  it('includes the original eight moves plus new real-estate moves', () => {
+    const ids = listCameraMoves().map((move) => move.id);
+    for (const id of [
+      'dolly-forward', 'dolly-backward', 'dolly-left', 'dolly-right',
+      'crane-up', 'crane-down', 'orbit-clockwise', 'orbit-counter',
+      'tilt-up-facade', 'tilt-up-ceiling', 'aerial-drone-ascend',
+      'aerial-drone-pullback', 'foreground-parallax', 'doorway-push',
+      'pan-left', 'pan-right',
+    ]) {
+      assert.ok(ids.includes(id), `missing ${id}`);
+    }
+    assert.ok(ids.length >= 16);
+  });
+
+  it('builds geometry-preserving camera prompts', () => {
+    const prompt = buildCameraPrompt({ movement: 'dolly-forward', duration: 10 });
+    assert.match(prompt, /architectural geometry/i);
+    assert.match(prompt, /10 seconds/);
+    assert.match(prompt, /dolly push-in/i);
+  });
+
+  it('maps slider, tilt, crane, and pan moves to structured camera_control', () => {
+    assert.equal(getMoveControl('dolly-left').config.horizontal, -4);
+    assert.equal(getMoveControl('tilt-up-facade').config.tilt, 4);
+    assert.equal(getMoveControl('crane-up').config.vertical, 4);
+    assert.equal(getMoveControl('pan-right').config.pan, 4);
+    assert.equal(getMoveControl('orbit-clockwise'), null);
+    const stayed = planCameraRequest({
+      feature: 'camera',
+      movement: 'dolly-right',
+      model: 'kling-4.0',
+      prompt: 'slide right',
+    }, { cameraControl: 'off', cameraControlModel: 'kling-v3' });
+    assert.equal(stayed.useCameraControl, false);
+    assert.equal(stayed.model, 'kling-4.0');
+    assert.equal(stayed.motionMode, 'prompt');
+    const routed = planCameraRequest({
+      feature: 'camera',
+      movement: 'dolly-right',
+      model: 'kling-4.0',
+      prompt: 'slide right',
+    }, { cameraControl: 'auto', cameraControlModel: 'kling-v3' });
+    assert.equal(routed.useCameraControl, true);
+    assert.equal(routed.model, 'kling-v3');
+    const orbit = planCameraRequest({
+      feature: 'camera',
+      movement: 'orbit-clockwise',
+      model: 'kling-4.0',
+      prompt: 'arc',
+    }, { cameraControl: 'auto', cameraControlModel: 'kling-v3' });
+    assert.equal(orbit.useCameraControl, false);
+    assert.equal(orbit.motionMode, 'prompt');
+  });
+
+  it('builds transition and season prompts', () => {
+    const dayNight = buildTransitionPrompt({ transition: 'day-to-night', duration: 5, hasEndFrame: true });
+    assert.match(dayNight, /day-to-night/i);
+    assert.match(dayNight, /end frame/);
+    const seasons = buildTransitionPrompt({ transition: 'seasons', seasonPair: 'winter-spring', duration: 5 });
+    assert.match(seasons, /winter to spring/i);
+    const end = buildEndFramePrompt({ transition: 'virtual-staging' });
+    assert.match(end, /staged/i);
+    assert.equal(listTransitions().length, 5);
+  });
+
+  it('builds a locked-camera interior shadow timelapse prompt', () => {
+    const prompt = buildTimelapsePrompt({ duration: 10 });
+    assert.match(prompt, /shadows glide/i);
+    assert.match(prompt, /completely stable/i);
+    assert.match(prompt, /No camera move/i);
+  });
+});
+
+describe('Claude prompt client', () => {
+  it('returns the model text on success', async () => {
+    const client = createClaudeClient({
+      apiKey: 'key',
+      model: 'claude-sonnet-5-6',
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        async json() {
+          return { content: [{ type: 'text', text: '  cinematic prompt  ' }] };
+        },
+      }),
+    });
+    const result = await client.generatePrompt({ imageBase64: 'abc', instruction: 'go' });
+    assert.equal(result.prompt, 'cinematic prompt');
+    assert.equal(result.model, 'claude-sonnet-5-6');
+  });
+
+  it('reports retired or invalid model IDs instead of silently falling back', async () => {
+    const client = createClaudeClient({
+      apiKey: 'key',
+      model: 'claude-sonnet-4-20250514',
+      fetch: async () => ({
+        ok: false,
+        status: 404,
+        async json() {
+          return { error: { message: 'model: claude-sonnet-4-20250514 not found' } };
+        },
+      }),
+    });
+    await assert.rejects(
+      () => client.generatePrompt({ imageBase64: 'abc', instruction: 'go' }),
+      (error) => error instanceof PromptModelError
+        && /claude-sonnet-4-20250514/.test(error.message)
+        && /ANTHROPIC_MODEL/.test(error.message),
+    );
+  });
+});
