@@ -1,0 +1,50 @@
+# CineMotion Resolve plugin
+
+DaVinci Resolve Studio script for grabbing frames, generating Kling clips, and importing them into a `CineMotion` bin.
+
+## Install (macOS)
+
+```bash
+cd resolve-plugin
+chmod +x install_macos.sh
+./install_macos.sh
+```
+
+The installer copies `CineMotion.py` and the `cinemotion/` package to:
+
+```text
+~/Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/
+```
+
+## Environment for Dock launches
+
+Resolve launched from the Dock or Finder does not load shell profiles. The plugin reads `~/.cinemotion.env` at startup, so you can open DaVinci Resolve normally after that file is configured.
+
+Example:
+
+```bash
+# ~/.cinemotion.env
+CINEMOTION_API_URL=http://localhost:3001
+KLING_API_KEY=
+KLING_ACCESS_KEY=
+KLING_SECRET_KEY=
+KLING_BASE_URL=https://api-singapore.klingai.com
+KLING_MODEL=kling-4.0
+```
+
+The parser accepts comments, blank lines, optional `export ` prefixes, and quoted values. Variables already set in the process environment are left unchanged.
+
+Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`. Otherwise set `KLING_API_KEY` so the plugin can call Kling directly.
+
+## Launch
+
+1. Open DaVinci Resolve Studio from the Dock, Finder, or Terminal.
+2. Choose **Workspace > Scripts > CineMotion**.
+
+Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ == "__main__"`. The plugin locates its install directory from the script path, `inspect` frame filenames, `CINEMOTION_PLUGIN_DIR`, or the standard macOS Utility folders, then opens the UI with the Resolve-injected `resolve`, `fusion`, `bmd`, and `app` objects.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s resolve-plugin/tests -v
+```

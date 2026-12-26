@@ -10,34 +10,88 @@ from .prompts import CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
 from .resolve_bridge import ResolveBridge, ResolveBridgeError
 
 
-def _get_resolve():
+def _get_resolve(resolve=None, app=None):
+    if resolve is not None:
+        return resolve
+    if app is not None:
+        return app
     try:
         import DaVinciResolveScript as dvr
-        return dvr.scriptapp("Resolve")
+        found = dvr.scriptapp("Resolve")
+        if found:
+            return found
     except Exception:
-        return globals().get("resolve")
+        pass
+    return globals().get("resolve") or globals().get("app")
 
 
-def _get_fusion():
+def _get_fusion(fusion=None):
+    if fusion is not None:
+        return fusion
     try:
         import DaVinciResolveScript as dvr
-        return dvr.scriptapp("Fusion")
+        found = dvr.scriptapp("Fusion")
+        if found:
+            return found
     except Exception:
-        return globals().get("fusion")
+        pass
+    return globals().get("fusion")
 
 
-def run_ui():
-    resolve = _get_resolve()
-    fusion = _get_fusion()
+def _get_bmd(bmd=None):
+    if bmd is not None:
+        return bmd
+    return globals().get("bmd")
+
+
+def _dispatcher(ui, bmd=None):
+    bmd_mod = _get_bmd(bmd)
+    if bmd_mod is not None:
+        return bmd_mod.UIDispatcher(ui)
+    import DaVinciResolveScript as dvr
+    return dvr.UIDispatcher(ui)
+
+
+def show_startup_error(message, fusion=None, bmd=None):
+    fusion = _get_fusion(fusion)
+    if not fusion or not getattr(fusion, "UIManager", None):
+        return False
+    ui = fusion.UIManager
+    try:
+        dispatcher = _dispatcher(ui, bmd=bmd)
+    except Exception:
+        return False
+
+    window = dispatcher.AddWindow(
+        {"ID": "CineMotionError", "WindowTitle": "CineMotion", "Geometry": [240, 180, 520, 200]},
+        [
+            ui.VGroup({"Spacing": 8}, [
+                ui.Label({"Text": str(message), "WordWrap": True, "Weight": 1}),
+                ui.Button({"ID": "Close", "Text": "Close", "Weight": 0}),
+            ]),
+        ],
+    )
+
+    def close(_event=None):
+        dispatcher.ExitLoop()
+
+    window.On.CineMotionError.Close = close
+    window.On.Close.Clicked = close
+    window.Show()
+    dispatcher.RunLoop()
+    window.Hide()
+    return True
+
+
+def run_ui(resolve=None, fusion=None, bmd=None, app=None):
+    resolve = _get_resolve(resolve, app=app)
+    fusion = _get_fusion(fusion)
     if not resolve or not fusion:
         raise ResolveBridgeError("Launch this script from DaVinci Resolve Studio: Workspace > Scripts > CineMotion")
 
     bridge = ResolveBridge(resolve)
     ui = fusion.UIManager
-    dispatcher = bmd.UIDispatcher(ui) if "bmd" in globals() else None
-    if dispatcher is None:
-        import DaVinciResolveScript as dvr
-        dispatcher = dvr.UIDispatcher(ui)
+    dispatcher = _dispatcher(ui, bmd=bmd)
 
     camera_ids = list(CAMERA_MOVES.keys())
     transition_ids = list(TRANSITIONS.keys())
