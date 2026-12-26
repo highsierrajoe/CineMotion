@@ -147,14 +147,14 @@ def load_user_env(path=None, environ=None):
     return loaded
 
 
-def report_startup_error(error, fusion=None, bmd=None, fu=None, app=None):
+def report_startup_error(error, fusion=None, bmd=None, fu=None, app=None, resolve=None):
     """Log a startup failure and show a Resolve dialog when UIManager is available."""
     message = f"CineMotion failed to start: {error}"
     traceback.print_exc()
     print(message, file=sys.stderr)
     try:
         from .ui import show_startup_error
-        show_startup_error(message, fusion=fusion, bmd=bmd, fu=fu, app=app)
+        show_startup_error(message, fusion=fusion, bmd=bmd, fu=fu, app=app, resolve=resolve)
     except Exception as dialog_error:
         print(f"CineMotion could not show an error dialog: {dialog_error}", file=sys.stderr)
 
@@ -168,4 +168,4 @@ def launch_plugin(resolve=None, fusion=None, bmd=None, app=None, plugin_dir=None
         from .ui import run_ui
         run_ui(resolve=resolve, fusion=fusion, bmd=bmd, app=app, fu=fu, diagnostics=diagnostics)
     except Exception as error:
-        report_startup_error(error, fusion=fusion, bmd=bmd, fu=fu, app=app)
+        report_startup_error(error, fusion=fusion, bmd=bmd, fu=fu, app=app, resolve=resolve)
