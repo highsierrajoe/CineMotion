@@ -347,9 +347,9 @@ describe('Kling client', () => {
 
     const result = await client.createImageToVideo({
       startImage: 'start',
-      prompt: 'tilt up the facade',
+      prompt: 'tilt up the ceiling',
       feature: 'camera',
-      movement: 'tilt-up-facade',
+      movement: 'tilt-up-ceiling',
       duration: 5,
       model: 'kling-4.0',
     });

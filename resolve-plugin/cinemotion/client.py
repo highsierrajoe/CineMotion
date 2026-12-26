@@ -9,7 +9,7 @@ import uuid
 import urllib.error
 import urllib.request
 
-from .kling import KlingClient
+from .kling import KlingClient, interruptible_sleep, raise_if_stopped
 from .prompts import build_prompt, end_frame_prompt
 
 
@@ -70,22 +70,26 @@ class CineMotionClient:
     def generate(self, start_path, feature="camera", duration=5, resolution="1080p", mode="pro",
                  model=None, movement="dolly-forward", transition="day-to-night",
                  season_pair="summer-autumn", workflow="single-frame", end_path=None,
-                 custom_prompt="", prompt=None, on_progress=None):
+                 custom_prompt="", prompt=None, on_progress=None, should_stop=None):
         prompt = prompt or build_prompt(
             feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
         )
+        raise_if_stopped(should_stop)
         if self.backend_url:
             return self._generate_via_backend(
                 start_path, end_path, feature, duration, resolution, mode, model,
                 movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
+                should_stop,
             )
         return self._generate_via_kling(
             start_path, end_path, feature, duration, resolution, model,
             movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
+            should_stop,
         )
 
     def _generate_via_backend(self, start_path, end_path, feature, duration, resolution, mode, model,
-                              movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress):
+                              movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
+                              should_stop=None):
         fields = {
             "prompt": prompt,
             "feature": feature,
@@ -103,10 +107,12 @@ class CineMotionClient:
         if end_path:
             files["endImage"] = end_path
         created = self._backend("POST", "/api/generate-video", fields=fields, files=files)
+        raise_if_stopped(should_stop)
         job_id = created.get("jobId")
         if not job_id:
             raise RuntimeError(created.get("error") or "Backend did not return a job id")
         while True:
+            raise_if_stopped(should_stop)
             status = self._backend("GET", f"/api/status/{job_id}")
             if on_progress:
                 on_progress(status)
@@ -114,8 +120,7 @@ class CineMotionClient:
                 return status
             if status.get("status") == "failed":
                 raise RuntimeError(status.get("error") or "Generation failed")
-            import time
-            time.sleep(4)
+            interruptible_sleep(4, should_stop=should_stop)
 
     def _file_b64(self, path):
         import base64
@@ -123,21 +128,27 @@ class CineMotionClient:
             return base64.b64encode(handle.read()).decode("ascii")
 
     def _generate_via_kling(self, start_path, end_path, feature, duration, resolution, model,
-                            movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress):
+                            movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
+                            should_stop=None):
+        raise_if_stopped(should_stop)
         start_b64 = self._file_b64(start_path)
         end_b64 = self._file_b64(end_path) if end_path else None
         if feature == "transition" and workflow == "generated-end-frame" and not end_b64:
             image_task = self.kling.create_end_frame(start_b64, end_frame_prompt(transition, season_pair, custom_prompt))
-            image_url = self.kling.wait_for_image(image_task)
+            image_url = self.kling.wait_for_image(image_task, should_stop=should_stop, on_progress=on_progress)
+            raise_if_stopped(should_stop)
             tmp = start_path + ".end.jpg"
             self.kling.download(image_url, tmp)
             end_b64 = self._file_b64(tmp)
+        raise_if_stopped(should_stop)
         task_id = self.kling.create_image_to_video(
             start_b64, prompt, duration=duration, resolution=resolution, end_image=end_b64, model=model,
             feature=feature, movement=movement,
         )
-        return self.kling.wait_for_task(task_id, on_progress=on_progress)
+        return self.kling.wait_for_task(task_id, on_progress=on_progress, should_stop=should_stop)
 
-    def download_video(self, video_url, dest_path):
+    def download_video(self, video_url, dest_path, should_stop=None):
+        raise_if_stopped(should_stop)
         self.kling.download(video_url, dest_path)
+        raise_if_stopped(should_stop)
         return dest_path

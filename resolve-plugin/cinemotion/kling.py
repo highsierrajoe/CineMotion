@@ -20,6 +20,25 @@ class KlingError(RuntimeError):
         self.body = body
 
 
+class GenerationCancelled(RuntimeError):
+    """Raised when the user stops an in-flight generation or poll loop."""
+
+
+def raise_if_stopped(should_stop):
+    if callable(should_stop) and should_stop():
+        raise GenerationCancelled("Generation stopped")
+
+
+def interruptible_sleep(seconds, should_stop=None, interval=0.2):
+    deadline = time.time() + max(0, float(seconds))
+    while True:
+        raise_if_stopped(should_stop)
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            return
+        time.sleep(min(interval, remaining))
+
+
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
@@ -205,15 +224,16 @@ class KlingClient:
             "progress": 100 if mapped in {"completed", "failed"} else 50,
         }
 
-    def wait_for_task(self, task_id, timeout=720, interval=4, on_progress=None):
+    def wait_for_task(self, task_id, timeout=720, interval=4, on_progress=None, should_stop=None):
         started = time.time()
         while time.time() - started < timeout:
+            raise_if_stopped(should_stop)
             task = self.get_task(task_id)
             if on_progress:
                 on_progress(task)
             if task["status"] in {"completed", "failed"}:
                 return task
-            time.sleep(interval)
+            interruptible_sleep(interval, should_stop=should_stop)
         raise KlingError(f"Timed out waiting for task {task_id}")
 
     def create_end_frame(self, start_image, prompt, image_model=None):
@@ -231,13 +251,16 @@ class KlingClient:
             raise KlingError("Kling image generation did not return a task id", body=payload)
         return task_id
 
-    def wait_for_image(self, task_id, timeout=720, interval=4):
+    def wait_for_image(self, task_id, timeout=720, interval=4, should_stop=None, on_progress=None):
         started = time.time()
         while time.time() - started < timeout:
+            raise_if_stopped(should_stop)
             payload = self._request("GET", f"/tasks?task_ids={urllib.parse.quote(task_id)}")
             data = payload.get("data")
             task = data[0] if isinstance(data, list) else data
             status = str((task or {}).get("status") or "").lower()
+            if on_progress:
+                on_progress({"status": status or "processing", "progress": ""})
             if status in {"succeeded", "succeed"}:
                 for item in task.get("outputs") or []:
                     if item.get("url"):
@@ -245,7 +268,7 @@ class KlingClient:
                 raise KlingError("End-frame task succeeded without an image URL", body=payload)
             if status == "failed":
                 raise KlingError(task.get("message") or "End-frame generation failed", body=payload)
-            time.sleep(interval)
+            interruptible_sleep(interval, should_stop=should_stop)
         raise KlingError(f"Timed out waiting for image task {task_id}")
 
     def download(self, url, dest_path):

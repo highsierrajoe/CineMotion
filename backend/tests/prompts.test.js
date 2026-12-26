@@ -14,13 +14,32 @@ describe('prompt builders', () => {
     for (const id of [
       'dolly-forward', 'dolly-backward', 'dolly-left', 'dolly-right',
       'crane-up', 'crane-down', 'orbit-clockwise', 'orbit-counter',
-      'tilt-up-facade', 'tilt-up-ceiling', 'aerial-drone-ascend',
-      'aerial-drone-pullback', 'foreground-parallax', 'doorway-push',
+      'tilt-up-ceiling', 'aerial-drone-ascend',
+      'aerial-drone-pullback', 'foreground-parallax-left', 'foreground-parallax-right',
       'pan-left', 'pan-right',
     ]) {
       assert.ok(ids.includes(id), `missing ${id}`);
     }
-    assert.ok(ids.length >= 16);
+    assert.equal(ids.includes('doorway-push'), false);
+    assert.equal(ids.includes('tilt-up-facade'), false);
+    assert.equal(ids.includes('foreground-parallax'), false);
+    assert.equal(ids.length, 20);
+  });
+
+  it('builds directional foreground parallax prompts and keeps the legacy id as an alias', () => {
+    const left = buildCameraPrompt({ movement: 'foreground-parallax-left', duration: 5 });
+    const right = buildCameraPrompt({ movement: 'foreground-parallax-right', duration: 5 });
+    const legacy = buildCameraPrompt({ movement: 'foreground-parallax', duration: 5 });
+    assert.match(left, /sliding left/i);
+    assert.match(left, /trucks left/i);
+    assert.match(right, /sliding right/i);
+    assert.match(right, /trucks right/i);
+    assert.equal(legacy, left);
+    assert.equal(getMoveControl('foreground-parallax-left').config.horizontal, -3);
+    assert.equal(getMoveControl('foreground-parallax-right').config.horizontal, 3);
+    assert.equal(getMoveControl('foreground-parallax').config.horizontal, -3);
+    assert.equal(getMoveControl('doorway-push'), null);
+    assert.equal(getMoveControl('tilt-up-facade'), null);
   });
 
   it('builds geometry-preserving camera prompts', () => {
@@ -32,7 +51,7 @@ describe('prompt builders', () => {
 
   it('maps slider, tilt, crane, and pan moves to structured camera_control', () => {
     assert.equal(getMoveControl('dolly-left').config.horizontal, -4);
-    assert.equal(getMoveControl('tilt-up-facade').config.tilt, 4);
+    assert.equal(getMoveControl('tilt-up-ceiling').config.tilt, 3);
     assert.equal(getMoveControl('crane-up').config.vertical, 4);
     assert.equal(getMoveControl('pan-right').config.pan, 4);
     assert.equal(getMoveControl('orbit-clockwise'), null);

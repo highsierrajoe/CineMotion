@@ -10,6 +10,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from cinemotion.client import CineMotionClient
+from cinemotion.kling import GenerationCancelled
 
 
 class CineMotionClientTests(unittest.TestCase):
@@ -56,6 +57,34 @@ class CineMotionClientTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as raised:
                 client._backend("POST", "/api/generate-video", json_body={"prompt": "x"})
         self.assertEqual(str(raised.exception), "HTTP 400: upstream unavailable")
+
+    def test_backend_poll_stops_when_cancel_requested(self):
+        client = CineMotionClient(backend_url="https://backend.test")
+        stop = {"value": False}
+        polls = {"count": 0}
+
+        def fake_backend(method, path, fields=None, files=None, json_body=None):
+            if method == "POST":
+                return {"jobId": "job-1"}
+            polls["count"] += 1
+            stop["value"] = True
+            return {"status": "processing", "progress": 20}
+
+        with mock.patch.object(client, "_backend", side_effect=fake_backend), mock.patch(
+            "cinemotion.client.interruptible_sleep", side_effect=GenerationCancelled("Generation stopped")
+        ):
+            with self.assertRaises(GenerationCancelled):
+                client._generate_via_backend(
+                    "start.jpg", None, "camera", 5, "1080p", "pro", "kling-4.0",
+                    "dolly-forward", "day-to-night", "summer-autumn", "single-frame",
+                    "", "prompt", None, should_stop=lambda: stop["value"],
+                )
+        self.assertEqual(polls["count"], 1)
+
+    def test_generate_raises_before_work_when_already_stopped(self):
+        client = CineMotionClient(backend_url="https://backend.test")
+        with self.assertRaises(GenerationCancelled):
+            client.generate("start.jpg", should_stop=lambda: True)
 
 
 if __name__ == "__main__":

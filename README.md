@@ -6,7 +6,7 @@ AI video tools for High Sierra Media listing and commercial work. CineMotion tur
 
 - Kling image-to-video with configurable model, mode, duration, and resolution
 - Start + end frame interpolation for seamless transitions
-- 21 real-estate camera moves with geometry-preserving prompts, structured Kling `camera_control` where supported, and prompt fallback otherwise
+- 20 real-estate camera moves with geometry-preserving prompts, structured Kling `camera_control` where supported, and prompt fallback otherwise
 - AI transitions: day-to-night, virtual staging, pond fill, seasons, custom before/after
 - Interior shadow timelapse from a single still
 - Claude Vision prompt enhancement with a configurable model ID
@@ -76,7 +76,7 @@ For low-cost Flagship tests, choose `kling-4.5-preview` at `480p` draft, or `kli
 
 | Moves | Path |
 | --- | --- |
-| Dolly, slider, crane, pedestal, pan, tilt, drone ascend, doorway/window push, parallax, kitchen slider | `camera_control` `simple` axes: zoom, horizontal, vertical, pan, tilt |
+| Dolly, slider, crane, pedestal, pan, tilt, drone ascend, window push, parallax left/right, kitchen slider | `camera_control` `simple` axes: zoom, horizontal, vertical, pan, tilt |
 | Hero arc left/right, aerial pull-back | `camera_control` presets `left_turn_forward`, `right_turn_forward`, `down_back` |
 | Gentle hero orbit CW/CCW | Prompt-driven. A single camera axis cannot describe an orbit without warping the room. |
 
@@ -123,7 +123,7 @@ KLING_API_KEY=your-kling-key
 1. Choose Camera Move, AI Transition, or Shadow Timelapse.
 2. Grab frames from the playhead, timeline In/Out marks, two selected clips, or Media Pool stills.
 3. For a still-to-transition shot, choose single-frame, generate an end frame, or supply an after frame.
-4. Generate. The clip downloads to `~/Movies/CineMotion/<Project>/<YYYYMMDD>/`, imports into the `CineMotion` bin, and can append to the active timeline.
+4. Generate. The clip downloads to `~/Movies/CineMotion/<Project>/<YYYYMMDD>/`, imports into the `CineMotion` bin, and appends to the active timeline by default. Use **Stop** to cancel an in-flight generation or poll loop. The Log window keeps the newest status line visible.
 
 The plugin uses only the Python standard library so it can run inside Resolve's bundled interpreter.
 
