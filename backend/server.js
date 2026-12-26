@@ -116,7 +116,15 @@ app.get('/api/catalog', (req, res) => {
       aspectRatio: config.kling.aspectRatio,
       promptModel: config.promptModel,
     },
-    models: ['kling-4.0', 'kling-4.5-preview', 'kling-3.0', 'kling-2.6', 'kling-v3'],
+    models: ['kling-4.0', 'kling-4.5-preview', 'kling-4.0-flash', 'kling-3.0', 'kling-2.6', 'kling-v3'],
+    modelResolutions: {
+      'kling-4.0': ['720p', '1080p', '4k'],
+      'kling-4.5-preview': ['480p', '1080p'],
+      'kling-4.0-flash': ['720p'],
+      'kling-3.0': ['720p', '1080p', '4k'],
+      'kling-2.6': ['720p', '1080p'],
+      'kling-v3': ['720p', '1080p'],
+    },
     cameraControl: {
       mode: config.kling.cameraControl,
       model: config.kling.cameraControlModel,

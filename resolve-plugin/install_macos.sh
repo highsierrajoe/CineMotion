@@ -25,6 +25,10 @@ KLING_SECRET_KEY=
 KLING_BASE_URL=https://api-singapore.klingai.com
 KLING_MODEL=kling-4.0
 KLING_IMAGE_MODEL=kling-4.0
+# off keeps Flagship Trial jobs on kling-4.0 / 4.5-preview / 4.0-flash.
+# Set auto or on only if you have a Kling Advanced pack for kling-v3.
+KLING_CAMERA_CONTROL=off
+KLING_CAMERA_CONTROL_MODEL=kling-v3
 EOF
   echo "Wrote $ENV_FILE"
 fi

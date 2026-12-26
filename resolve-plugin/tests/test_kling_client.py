@@ -7,7 +7,7 @@ from io import BytesIO
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
-from cinemotion.kling import KlingClient, KlingError, encode_jwt
+from cinemotion.kling import KlingClient, KlingError, encode_jwt, normalize_resolution
 from cinemotion.prompts import build_prompt, camera_prompt, transition_prompt, timelapse_prompt
 
 
@@ -48,6 +48,52 @@ class KlingClientTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["settings"]["duration"], 10)
         self.assertEqual(calls[0][1]["settings"]["resolution"], "1080p")
 
+    def test_camera_move_stays_on_flagship_model_by_default(self):
+        calls = []
+        previous = os.environ.get("KLING_CAMERA_CONTROL")
+        os.environ.pop("KLING_CAMERA_CONTROL", None)
+
+        def opener(request, timeout=60):
+            body = json.loads(request.data.decode())
+            calls.append((request.full_url, body))
+            return FakeResponse({"code": 0, "data": {"id": "flagship-1", "status": "submitted"}})
+
+        try:
+            client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener, model="kling-4.0")
+            task_id = client.create_image_to_video(
+                "startb64", "slider left", duration=5, resolution="1080p",
+                feature="camera", movement="dolly-left", model="kling-4.0",
+            )
+        finally:
+            if previous is None:
+                os.environ.pop("KLING_CAMERA_CONTROL", None)
+            else:
+                os.environ["KLING_CAMERA_CONTROL"] = previous
+
+        self.assertEqual(task_id, "flagship-1")
+        self.assertTrue(calls[0][0].endswith("/image-to-video/kling-4.0"))
+        self.assertNotIn("camera_control", calls[0][1])
+        self.assertEqual(calls[0][1]["settings"]["resolution"], "1080p")
+
+    def test_480p_draft_mode_for_kling_45_preview(self):
+        calls = []
+
+        def opener(request, timeout=60):
+            body = json.loads(request.data.decode())
+            calls.append((request.full_url, body))
+            return FakeResponse({"code": 0, "data": {"id": "draft-1", "status": "submitted"}})
+
+        client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener)
+        task_id = client.create_image_to_video(
+            "startb64", "slow dolly in", duration=5, resolution="480p",
+            feature="camera", movement="dolly-forward", model="kling-4.5-preview",
+        )
+        self.assertEqual(task_id, "draft-1")
+        self.assertTrue(calls[0][0].endswith("/image-to-video/kling-4.5-preview"))
+        self.assertEqual(calls[0][1]["settings"]["resolution"], "480p")
+        self.assertEqual(normalize_resolution("kling-4.0-flash", "1080p"), "720p")
+        self.assertEqual(normalize_resolution("kling-4.5-preview", "720p"), "480p")
+
     def test_camera_move_uses_structured_camera_control(self):
         calls = []
 
@@ -56,11 +102,19 @@ class KlingClientTests(unittest.TestCase):
             calls.append((request.full_url, body))
             return FakeResponse({"code": 0, "data": {"task_id": "cam-1", "task_status": "submitted"}})
 
+        previous = os.environ.get("KLING_CAMERA_CONTROL")
+        os.environ["KLING_CAMERA_CONTROL"] = "auto"
         client = KlingClient(api_key="secret", base_url="https://example.test", opener=opener)
-        task_id = client.create_image_to_video(
-            "startb64", "slider left", duration=5, resolution="1080p",
-            feature="camera", movement="dolly-left",
-        )
+        try:
+            task_id = client.create_image_to_video(
+                "startb64", "slider left", duration=5, resolution="1080p",
+                feature="camera", movement="dolly-left",
+            )
+        finally:
+            if previous is None:
+                os.environ.pop("KLING_CAMERA_CONTROL", None)
+            else:
+                os.environ["KLING_CAMERA_CONTROL"] = previous
         self.assertEqual(task_id, "cam-1")
         self.assertTrue(calls[0][0].endswith("/v1/videos/image2video"))
         self.assertEqual(calls[0][1]["model_name"], "kling-v3")

@@ -110,11 +110,16 @@ Structured `camera_control` lives on the legacy image-to-video endpoint `POST /v
 - `camera_control` cannot be combined with an end frame / `image_tail`.
 - Current capability notes: `kling-v3` supports camera control in `std` and `pro`, not in 4K. `kling-v1` supports it at 5 seconds. `kling-v1-5` supports simple control in pro mode. `kling-2.6`, `kling-4.0`, `kling-4.5-preview`, and Omni models do not expose this parameter on the current image-to-video APIs.
 
-Default behavior (`KLING_CAMERA_CONTROL=auto`):
+Default behavior (`KLING_CAMERA_CONTROL=off`):
 
-- Camera-move shots with a mapped control are sent to `kling-v3` with structured `camera_control`, even if the UI model is `kling-4.0`.
-- Transitions, timelapse, 4K, and two-frame jobs stay on the selected model and use prompt + negative prompt only.
-- If Kling rejects `camera_control`, the client retries once with prompt-driven motion.
+- Camera-move jobs stay on the selected Flagship model (`kling-4.0`, `kling-4.5-preview`, `kling-4.0-flash`) and use geometry-lock prompts plus the shared negative prompt.
+- The $9 Flagship Trial Pack covers only those three models and cannot bill `kling-v3`, which needs a separate Advanced pack.
+- `KLING_CAMERA_CONTROL=auto` or `on` remains an explicit opt-in. In that mode, mapped camera moves can route to `kling-v3` for structured `camera_control`.
+- Transitions, timelapse, 4K, and two-frame jobs stay prompt-driven.
+- If an opt-in `camera_control` request is rejected, the client retries once with prompt-driven motion.
+- `kling-4.5-preview` accepts `480p` draft mode for low-cost tests. `kling-4.0-flash` is `720p` only. Unsupported resolutions are clamped to the nearest value the selected model allows.
+
+The table below describes the opt-in `camera_control` mapping. With the default `off` setting, every move uses the prompt-driven path.
 
 | Move | Motion path | Kling control |
 | --- | --- | --- |
@@ -140,7 +145,8 @@ Every camera-move request also sends this negative prompt: warped walls, bent ve
 
 - Kling official API provider with API-key or legacy AK/SK JWT auth, configurable base URL and model, single-frame I2V, start+end frame interpolation (`first_frame`/`last_frame`, plus legacy `image`/`image_tail`), and structured `camera_control` with prompt fallback.
 - Configurable Claude model, default `claude-sonnet-5-6`. Failures return the provider error and model ID.
-- Duration, resolution, mode, and model travel from UI to Kling settings.
+- Duration, resolution, mode, and model travel from UI to Kling settings, including `480p` draft on `kling-4.5-preview` and `720p`-only `kling-4.0-flash`.
+- `KLING_CAMERA_CONTROL` defaults to `off` so Flagship Trial Pack jobs are not routed to `kling-v3`.
 - AI transitions: day-to-night, virtual staging, pond fill, seasons, custom before/after. Still workflows: single-frame, generated end frame, uploaded after frame.
 - Interior shadow timelapse with a locked camera.
 - DaVinci Resolve Studio Python plugin with frame grab, generation, Media Pool import, and optional timeline append.

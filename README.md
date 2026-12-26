@@ -51,12 +51,12 @@ cd frontend && npm run build
 | `KLING_API_KEY` | Official Kling API key. Preferred auth method. |
 | `KLING_ACCESS_KEY` / `KLING_SECRET_KEY` | Legacy JWT credentials if you do not have an API key. |
 | `KLING_BASE_URL` | Default `https://api-singapore.klingai.com` |
-| `KLING_MODEL` | Default `kling-4.0`. Also supports `kling-4.5-preview`, `kling-3.0`, `kling-2.6`. |
+| `KLING_MODEL` | Default `kling-4.0`. Flagship Trial Pack covers `kling-4.5-preview`, `kling-4.0`, and `kling-4.0-flash`. |
 | `KLING_MODE` | `pro` or `standard`. Used when resolution is omitted. |
 | `KLING_DURATION` | Default clip length, `5` or `10`. |
-| `KLING_RESOLUTION` | `720p`, `1080p`, or `4k` depending on the model. |
-| `KLING_CAMERA_CONTROL` | `auto` (default), `on`, or `off`. Auto sends structured camera moves to a `camera_control`-capable model. |
-| `KLING_CAMERA_CONTROL_MODEL` | Default `kling-v3`. Used when the selected model cannot take `camera_control`. |
+| `KLING_RESOLUTION` | Model-dependent: `kling-4.5-preview` supports `480p` draft and `1080p`; `kling-4.0-flash` is `720p` only; `kling-4.0` supports `720p`, `1080p`, and `4k`. |
+| `KLING_CAMERA_CONTROL` | Default `off`. Camera moves stay on the selected Flagship model with geometry-lock prompts and a negative prompt. Set `auto` or `on` only with a Kling Advanced pack that can bill `kling-v3`. |
+| `KLING_CAMERA_CONTROL_MODEL` | Default `kling-v3`. Used only when `KLING_CAMERA_CONTROL` is `auto` or `on`. |
 | `KLING_IMAGE_MODEL` | Image model used to generate an end frame from a still. Default `kling-4.0`. |
 | `ANTHROPIC_API_KEY` | Claude key for prompt enhancement. |
 | `ANTHROPIC_MODEL` | Default `claude-sonnet-5-6`. Change this if Anthropic retires the current ID. |
@@ -68,7 +68,11 @@ Create a Kling key in the [Kling developer console](https://app.klingai.com/glob
 
 Dolly in/out used to be the only reliable CineMotion moves. Lateral slides, pans, tilts, cranes, and orbits failed because the old prompts were vague or asked the model to warp walls, Claude failures silently fell back to weak text, and Runway received no structured camera parameters.
 
-CineMotion now uses Kling `camera_control` on `POST /v1/videos/image2video` when the shot is a single-frame camera move and the control model supports it. `kling-v3` accepts `camera_control` in standard and pro modes, not 4K. `camera_control` cannot be combined with an end frame. Kling 4.0 / 4.5 / 2.6 image-to-video APIs do not expose this field, so `KLING_CAMERA_CONTROL=auto` routes those camera-move jobs to `kling-v3`. Transitions, timelapse, 4K, and start+end-frame jobs stay prompt-driven and include a geometry negative prompt.
+By default (`KLING_CAMERA_CONTROL=off`), camera-move jobs stay on the selected Flagship model (`kling-4.0`, `kling-4.5-preview`, or `kling-4.0-flash`) and use the rewritten geometry-lock prompts plus a negative prompt. The $9 Flagship Trial Pack cannot bill `kling-v3`.
+
+Structured `camera_control` remains available as an explicit opt-in. Set `KLING_CAMERA_CONTROL=auto` or `on` only if the account has a Kling Advanced pack. `kling-v3` accepts `camera_control` in standard and pro modes, not 4K. `camera_control` cannot be combined with an end frame. Kling 4.0 / 4.5 / 2.6 image-to-video APIs do not expose this field, so opt-in auto mode routes those camera-move jobs to `kling-v3`. Transitions, timelapse, 4K, and start+end-frame jobs stay prompt-driven.
+
+For low-cost Flagship tests, choose `kling-4.5-preview` at `480p` draft, or `kling-4.0-flash` at `720p`, then re-render keepers at `1080p`.
 
 | Moves | Path |
 | --- | --- |

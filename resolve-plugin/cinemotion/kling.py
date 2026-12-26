@@ -33,6 +33,28 @@ def encode_jwt(access_key: str, secret_key: str, now: int | None = None) -> str:
     return f"{header}.{payload}.{_b64url(signature)}"
 
 
+MODEL_RESOLUTIONS = {
+    "kling-4.0": ["720p", "1080p", "4k"],
+    "kling-4.5-preview": ["480p", "1080p"],
+    "kling-4.0-flash": ["720p"],
+    "kling-3.0": ["720p", "1080p", "4k"],
+    "kling-v3": ["720p", "1080p"],
+    "kling-2.6": ["720p", "1080p"],
+}
+
+
+RESOLUTION_RANK = {"360p": 360, "480p": 480, "540p": 540, "720p": 720, "1080p": 1080, "4k": 2160}
+
+
+def normalize_resolution(model, resolution):
+    allowed = MODEL_RESOLUTIONS.get(model or "kling-4.0", MODEL_RESOLUTIONS["kling-4.0"])
+    requested = str(resolution or "").lower()
+    if requested in allowed:
+        return requested
+    target = RESOLUTION_RANK.get(requested, 1080)
+    return sorted(allowed, key=lambda item: (abs(RESOLUTION_RANK.get(item, 0) - target), RESOLUTION_RANK.get(item, 0)))[0]
+
+
 def strip_data_uri(value: str) -> str:
     if value.startswith("data:") and "," in value:
         return value.split(",", 1)[1]
@@ -92,10 +114,13 @@ class KlingClient:
                               negative_prompt=None):
         from .prompts import MOVE_CONTROLS, NEGATIVE_PROMPT
         model = model or self.model
+        resolution = normalize_resolution(model, resolution)
         negative_prompt = negative_prompt or NEGATIVE_PROMPT
         control = camera_control
+        camera_control_mode = os.environ.get("KLING_CAMERA_CONTROL", "off").strip().lower()
         use_control = (
-            feature == "camera"
+            camera_control_mode in {"auto", "on"}
+            and feature == "camera"
             and not end_image
             and str(resolution).lower() != "4k"
             and (control or MOVE_CONTROLS.get(movement))

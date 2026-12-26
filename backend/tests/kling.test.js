@@ -4,7 +4,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createKlingClient, KlingError } = require('../src/providers/kling');
 const { encodeKlingJwt } = require('../src/auth/klingJwt');
-const { normalizeDuration, normalizeResolution } = require('../src/config');
+const { normalizeDuration, normalizeResolution, loadConfig } = require('../src/config');
 
 function jsonResponse(body, status = 200) {
   return {
@@ -156,6 +156,70 @@ describe('Kling client', () => {
     assert.equal(payload.exp, 1_700_001_800);
   });
 
+  it('keeps camera moves on the selected Flagship model when camera control is off', async () => {
+    const calls = [];
+    const client = createKlingClient({
+      config: {
+        apiKey: 'test-key',
+        baseUrl: 'https://example.test',
+        model: 'kling-4.0',
+        cameraControl: 'off',
+        cameraControlModel: 'kling-v3',
+        mode: 'pro',
+      },
+      fetch: async (url, options) => {
+        calls.push({ url, body: JSON.parse(options.body) });
+        return jsonResponse({ code: 0, data: { id: 'flagship-1', status: 'submitted' } });
+      },
+    });
+
+    const result = await client.createImageToVideo({
+      startImage: 'start',
+      prompt: 'slow slider left',
+      feature: 'camera',
+      movement: 'dolly-left',
+      duration: 5,
+      resolution: '1080p',
+      model: 'kling-4.0',
+    });
+
+    assert.equal(result.taskId, 'flagship-1');
+    assert.equal(result.motionMode, 'prompt');
+    assert.equal(calls[0].url, 'https://example.test/image-to-video/kling-4.0');
+    assert.equal(calls[0].body.camera_control, undefined);
+    assert.match(calls[0].body.contents[0].text, /Avoid:/);
+  });
+
+  it('sends 480p draft resolution for kling-4.5-preview', async () => {
+    const calls = [];
+    const client = createKlingClient({
+      config: {
+        apiKey: 'test-key',
+        baseUrl: 'https://example.test',
+        model: 'kling-4.5-preview',
+        cameraControl: 'off',
+      },
+      fetch: async (url, options) => {
+        calls.push({ url, body: JSON.parse(options.body) });
+        return jsonResponse({ code: 0, data: { id: 'draft-1', status: 'submitted' } });
+      },
+    });
+
+    const result = await client.createImageToVideo({
+      startImage: 'start',
+      prompt: 'slow dolly in',
+      feature: 'camera',
+      movement: 'dolly-forward',
+      duration: 5,
+      resolution: '480p',
+      model: 'kling-4.5-preview',
+    });
+
+    assert.equal(result.resolution, '480p');
+    assert.equal(calls[0].url, 'https://example.test/image-to-video/kling-4.5-preview');
+    assert.equal(calls[0].body.settings.resolution, '480p');
+  });
+
   it('sends structured camera_control for a lateral slider on kling-v3', async () => {
     const calls = [];
     const client = createKlingClient({
@@ -263,5 +327,20 @@ describe('Kling client', () => {
     assert.equal(normalizeDuration(7, 'kling-2.6'), 5);
     assert.equal(normalizeResolution('360p', 'pro', 'kling-4.0', false), '720p');
     assert.equal(normalizeResolution('720p', 'pro', 'kling-2.6', true), '1080p');
+    assert.equal(normalizeResolution('480p', 'pro', 'kling-4.5-preview', false), '480p');
+    assert.equal(normalizeResolution('720p', 'pro', 'kling-4.5-preview', false), '480p');
+    assert.equal(normalizeResolution('1080p', 'pro', 'kling-4.0-flash', false), '720p');
+    assert.equal(normalizeResolution('480p', 'pro', 'kling-4.0', false), '720p');
+  });
+
+  it('defaults KLING_CAMERA_CONTROL to off', () => {
+    const previous = process.env.KLING_CAMERA_CONTROL;
+    delete process.env.KLING_CAMERA_CONTROL;
+    try {
+      assert.equal(loadConfig().kling.cameraControl, 'off');
+    } finally {
+      if (previous == null) delete process.env.KLING_CAMERA_CONTROL;
+      else process.env.KLING_CAMERA_CONTROL = previous;
+    }
   });
 });

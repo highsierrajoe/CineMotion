@@ -86,7 +86,7 @@ function planCameraRequest(params = {}, config = {}) {
     requestedModel,
     Boolean(params.endImage),
   );
-  const controlMode = String(config.cameraControl || 'auto').toLowerCase();
+  const controlMode = String(config.cameraControl || 'off').toLowerCase();
   const controlModel = config.cameraControlModel || 'kling-v3';
   const moveControl = feature === 'camera' ? getMoveControl(movement) : null;
   const hasEndFrame = Boolean(params.endImage);

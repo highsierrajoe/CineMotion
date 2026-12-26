@@ -36,6 +36,15 @@ describe('prompt builders', () => {
     assert.equal(getMoveControl('crane-up').config.vertical, 4);
     assert.equal(getMoveControl('pan-right').config.pan, 4);
     assert.equal(getMoveControl('orbit-clockwise'), null);
+    const stayed = planCameraRequest({
+      feature: 'camera',
+      movement: 'dolly-right',
+      model: 'kling-4.0',
+      prompt: 'slide right',
+    }, { cameraControl: 'off', cameraControlModel: 'kling-v3' });
+    assert.equal(stayed.useCameraControl, false);
+    assert.equal(stayed.model, 'kling-4.0');
+    assert.equal(stayed.motionMode, 'prompt');
     const routed = planCameraRequest({
       feature: 'camera',
       movement: 'dolly-right',

@@ -3,7 +3,7 @@ import {
   Camera, Upload, Trash2, Download, Film, Loader, CheckCircle, XCircle,
   Clock, RefreshCw, Edit3, Sparkles, Play, Pause, RotateCcw, Monitor, Moon, Timer,
 } from 'lucide-react';
-import { CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS, FEATURES } from './catalog';
+import { CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS, FEATURES, FLAGSHIP_MODELS, resolutionsForModel, clampResolution } from './catalog';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001/api';
 
@@ -46,7 +46,7 @@ const PhotoToVideoApp = () => {
       seasonPair: 'summer-autumn',
       workflow: 'single-frame',
       duration: defaults.duration || 5,
-      resolution: defaults.resolution || '1080p',
+      resolution: clampResolution(defaults.model || 'kling-4.0', defaults.resolution || '1080p'),
       mode: defaults.mode || 'pro',
       model: defaults.model || 'kling-4.0',
       status: 'idle',
@@ -449,9 +449,9 @@ const PhotoToVideoApp = () => {
                       <div>
                         <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2"><Monitor className="w-4 h-4" /> Resolution</label>
                         <div className="flex gap-2">
-                          {['720p', '1080p', '4k'].map((res) => (
+                          {resolutionsForModel(photo.model).map((res) => (
                             <button key={res} onClick={() => updatePhoto(photo.id, { resolution: res })} className={`flex-1 py-2 rounded-lg text-sm ${photo.resolution === res ? 'bg-blue-600' : 'bg-slate-700/50'}`}>
-                              {res}
+                              {res === '480p' ? '480p draft' : res}
                             </button>
                           ))}
                         </div>
@@ -473,10 +473,13 @@ const PhotoToVideoApp = () => {
                         <label className="text-sm font-medium text-slate-300 mb-2 block">Kling Model</label>
                         <select
                           value={photo.model}
-                          onChange={(e) => updatePhoto(photo.id, { model: e.target.value })}
+                          onChange={(e) => {
+                            const model = e.target.value;
+                            updatePhoto(photo.id, { model, resolution: clampResolution(model, photo.resolution) });
+                          }}
                           className="w-full py-2 px-3 rounded-lg bg-slate-700/50 text-slate-100"
                         >
-                          {['kling-4.0', 'kling-4.5-preview', 'kling-3.0', 'kling-v3', 'kling-2.6'].map((model) => (
+                          {[...FLAGSHIP_MODELS, 'kling-3.0', 'kling-v3', 'kling-2.6'].map((model) => (
                             <option key={model} value={model}>{model}</option>
                           ))}
                         </select>

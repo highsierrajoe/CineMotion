@@ -82,19 +82,36 @@ function normalizeDuration(duration, model) {
   return caps.durations[0];
 }
 
+const RESOLUTION_RANK = { '480p': 480, '720p': 720, '1080p': 1080, '4k': 2160 };
+
+function resolutionsForModel(model) {
+  return getModelCaps(model).resolutions.slice();
+}
+
+function closestResolution(requested, supported) {
+  if (supported.includes(requested)) return requested;
+  const target = RESOLUTION_RANK[requested] || 1080;
+  return supported.slice().sort((a, b) => {
+    const delta = Math.abs((RESOLUTION_RANK[a] || 0) - target) - Math.abs((RESOLUTION_RANK[b] || 0) - target);
+    return delta !== 0 ? delta : (RESOLUTION_RANK[a] || 0) - (RESOLUTION_RANK[b] || 0);
+  })[0];
+}
+
 function normalizeResolution(resolution, mode, model, hasEndFrame) {
   const caps = getModelCaps(model);
   let requested = String(resolution || '').toLowerCase();
-  if (requested === '360p' || requested === '540p') requested = '720p';
+  if (requested === '360p' || requested === '540p') {
+    requested = caps.resolutions.includes('480p') ? '480p' : '720p';
+  }
   if (!requested) {
-    requested = String(mode || '').toLowerCase() === 'standard' ? '720p' : '1080p';
+    requested = String(mode || '').toLowerCase() === 'standard'
+      ? (caps.resolutions.includes('480p') ? '480p' : '720p')
+      : (caps.resolutions.includes('1080p') ? '1080p' : caps.resolutions[0]);
   }
   if (hasEndFrame && caps.firstLastResolution) {
     requested = caps.firstLastResolution;
   }
-  if (caps.resolutions.includes(requested)) return requested;
-  if (caps.resolutions.includes('1080p')) return '1080p';
-  return caps.resolutions[0];
+  return closestResolution(requested, caps.resolutions);
 }
 
 function normalizeMode(mode) {
@@ -125,7 +142,7 @@ function loadConfig() {
       pollIntervalMs: envInt('KLING_POLL_INTERVAL_MS', 4000),
       pollTimeoutMs: envInt('KLING_POLL_TIMEOUT_MS', 12 * 60 * 1000),
       apiStyle: env('KLING_API_STYLE', 'auto'),
-      cameraControl: env('KLING_CAMERA_CONTROL', 'auto'),
+      cameraControl: env('KLING_CAMERA_CONTROL', 'off'),
       cameraControlModel: env('KLING_CAMERA_CONTROL_MODEL', 'kling-v3'),
     },
   };
@@ -140,4 +157,5 @@ module.exports = {
   normalizeDuration,
   normalizeResolution,
   normalizeMode,
+  resolutionsForModel,
 };

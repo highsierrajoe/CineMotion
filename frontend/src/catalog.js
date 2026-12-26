@@ -1,16 +1,16 @@
 export const CAMERA_MOVES = [
   { id: 'dolly-forward', name: 'Slow Dolly Push-In', description: 'Gentle push toward the hero subject' },
   { id: 'dolly-backward', name: 'Pull-Back Room Reveal', description: 'Pull away to reveal the full room' },
-  { id: 'dolly-left', name: 'Lateral Slider Left', description: 'Truck left · structured camera control' },
-  { id: 'dolly-right', name: 'Lateral Slider Right', description: 'Truck right · structured camera control' },
+  { id: 'dolly-left', name: 'Lateral Slider Left', description: 'Truck left with natural parallax' },
+  { id: 'dolly-right', name: 'Lateral Slider Right', description: 'Truck right with natural parallax' },
   { id: 'crane-up', name: 'Crane / Jib Rise', description: 'Rise to reveal volume and ceiling' },
   { id: 'crane-down', name: 'Crane / Jib Descend', description: 'Lower toward furniture and floor' },
   { id: 'orbit-clockwise', name: 'Gentle Hero Orbit CW', description: 'Short clockwise arc · prompt-driven' },
   { id: 'orbit-counter', name: 'Gentle Hero Orbit CCW', description: 'Short counter-clockwise arc · prompt-driven' },
   { id: 'hero-arc-left', name: 'Hero Arc Left', description: 'Short left arc for listing heroes' },
   { id: 'hero-arc-right', name: 'Hero Arc Right', description: 'Short right arc for listing heroes' },
-  { id: 'pan-left', name: 'Pan Left', description: 'Locked-off pan left · structured camera control' },
-  { id: 'pan-right', name: 'Pan Right', description: 'Locked-off pan right · structured camera control' },
+  { id: 'pan-left', name: 'Pan Left', description: 'Locked-off pan to the left' },
+  { id: 'pan-right', name: 'Pan Right', description: 'Locked-off pan to the right' },
   { id: 'tilt-up-facade', name: 'Tilt-Up Facade Reveal', description: 'Tilt from entry up the facade' },
   { id: 'tilt-up-ceiling', name: 'Tilt-Up Ceiling Reveal', description: 'Tilt up to ceiling details' },
   { id: 'pedestal-up', name: 'Pedestal Up', description: 'Rise vertically without tilting' },
@@ -38,6 +38,29 @@ export const SEASON_PAIRS = [
   { id: 'summer-winter', name: 'Summer → Winter' },
   { id: 'winter-summer', name: 'Winter → Summer' },
 ];
+
+export const FLAGSHIP_MODELS = ['kling-4.0', 'kling-4.5-preview', 'kling-4.0-flash'];
+
+export const MODEL_RESOLUTIONS = {
+  'kling-4.0': ['720p', '1080p', '4k'],
+  'kling-4.5-preview': ['480p', '1080p'],
+  'kling-4.0-flash': ['720p'],
+  'kling-3.0': ['720p', '1080p', '4k'],
+  'kling-v3': ['720p', '1080p'],
+  'kling-2.6': ['720p', '1080p'],
+};
+
+export function resolutionsForModel(model) {
+  return MODEL_RESOLUTIONS[model] || MODEL_RESOLUTIONS['kling-4.0'];
+}
+
+export function clampResolution(model, resolution) {
+  const allowed = resolutionsForModel(model);
+  if (allowed.includes(resolution)) return resolution;
+  if (resolution === '480p' && allowed.includes('720p')) return '720p';
+  if (allowed.includes('1080p')) return '1080p';
+  return allowed[0];
+}
 
 export const FEATURES = [
   { id: 'camera', name: 'Camera Move' },

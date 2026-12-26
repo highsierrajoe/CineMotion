@@ -101,9 +101,9 @@ def run_ui():
     items["Source"].AddItems(["playhead", "in-out", "selected-clips", "media-pool"])
     items["Workflow"].AddItems(["single-frame", "generated-end-frame", "two-frame"])
     items["Duration"].AddItems(["5", "10"])
-    items["Resolution"].AddItems(["720p", "1080p", "4k"])
+    items["Resolution"].AddItems(["480p", "720p", "1080p", "4k"])
     items["Mode"].AddItems(["pro", "standard"])
-    items["Model"].AddItems(["kling-4.0", "kling-4.5-preview", "kling-3.0", "kling-v3", "kling-2.6"])
+    items["Model"].AddItems(["kling-4.0", "kling-4.5-preview", "kling-4.0-flash", "kling-3.0", "kling-v3", "kling-2.6"])
 
     state = {"before": None, "after": None}
 
