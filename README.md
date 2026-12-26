@@ -108,13 +108,12 @@ All-users path, if you prefer:
 /Library/Application Support/Blackmagic Design/DaVinci Resolve/Fusion/Scripts/Utility/
 ```
 
-3. If Resolve is launched from Finder, start it from Terminal so environment variables are visible:
+3. Put your keys in `~/.cinemotion.env`. The plugin loads that file at startup and does not overwrite variables already present in the environment. After the file is configured, open DaVinci Resolve normally from the Dock or Finder.
 
 ```bash
-set -a
-source ~/.cinemotion.env
-set +a
-open -a "DaVinci Resolve"
+# ~/.cinemotion.env
+CINEMOTION_API_URL=http://localhost:3001
+KLING_API_KEY=your-kling-key
 ```
 
 4. In Resolve: **Workspace > Scripts > CineMotion**.

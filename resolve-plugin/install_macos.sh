@@ -13,10 +13,8 @@ cp -R "$ROOT/cinemotion" "$DEST/cinemotion"
 if [ ! -f "$ENV_FILE" ]; then
   cat > "$ENV_FILE" <<'EOF'
 # CineMotion Resolve plugin
-# The plugin reads these if they are exported in the environment.
-# Resolve launched from Finder does not load shell profiles, so either:
-#   1) run the CineMotion backend and set CINEMOTION_API_URL, or
-#   2) launch Resolve from Terminal after exporting the keys below.
+# The plugin loads this file at startup, so Resolve can be opened from the Dock.
+# Existing process environment variables are left unchanged.
 
 CINEMOTION_API_URL=http://localhost:3001
 KLING_API_KEY=
@@ -37,10 +35,6 @@ echo "Installed CineMotion to:"
 echo "  $DEST/CineMotion.py"
 echo
 echo "Next:"
-echo "  1. Start the CineMotion backend, or export KLING_API_KEY"
-echo "  2. Open DaVinci Resolve Studio"
+echo "  1. Start the CineMotion backend, or set KLING_API_KEY in ~/.cinemotion.env"
+echo "  2. Open DaVinci Resolve Studio from the Dock or Finder"
 echo "  3. Workspace > Scripts > CineMotion"
-echo
-echo "If Resolve was launched from Finder, start it from Terminal so env vars are visible:"
-echo "  set -a; source ~/.cinemotion.env; set +a"
-echo "  open -a \"DaVinci Resolve\""
