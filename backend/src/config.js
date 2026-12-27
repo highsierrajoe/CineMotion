@@ -120,14 +120,39 @@ function normalizeMode(mode) {
   return 'pro';
 }
 
+function normalizeEndFrameProvider(value) {
+  const raw = String(value || 'auto').trim().toLowerCase();
+  if (raw === 'gemini' || raw === 'kling' || raw === 'auto') return raw;
+  return 'auto';
+}
+
+function resolveEndFrameProvider(config = {}) {
+  const setting = normalizeEndFrameProvider(config.endFrameProvider);
+  const geminiKey = config.gemini?.apiKey || config.geminiApiKey || '';
+  if (setting === 'gemini') return 'gemini';
+  if (setting === 'kling') return 'kling';
+  return geminiKey ? 'gemini' : 'kling';
+}
+
 function loadConfig() {
   const model = normalizeModel(env('KLING_MODEL', 'kling-4.0'));
+  const geminiApiKey = env('GEMINI_API_KEY');
+  const endFrameProvider = normalizeEndFrameProvider(env('END_FRAME_PROVIDER', 'auto'));
+  const gemini = {
+    apiKey: geminiApiKey,
+    model: env('GEMINI_IMAGE_MODEL', 'gemini-nano-banana-2.1'),
+    baseUrl: env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1').replace(/\/$/, ''),
+    imageSize: env('GEMINI_IMAGE_SIZE', '2K'),
+    timeoutMs: envInt('GEMINI_TIMEOUT_MS', 180000),
+  };
   return {
     port: envInt('PORT', 3001),
     corsOrigin: env('CORS_ORIGIN', 'http://localhost:5173'),
     promptModel: env('ANTHROPIC_MODEL', 'claude-sonnet-5-6'),
     anthropicApiKey: env('ANTHROPIC_API_KEY'),
     anthropicVersion: env('ANTHROPIC_VERSION', '2023-06-01'),
+    endFrameProvider,
+    gemini,
     kling: {
       apiKey: env('KLING_API_KEY'),
       accessKey: env('KLING_ACCESS_KEY'),
@@ -158,4 +183,6 @@ module.exports = {
   normalizeResolution,
   normalizeMode,
   resolutionsForModel,
+  normalizeEndFrameProvider,
+  resolveEndFrameProvider,
 };

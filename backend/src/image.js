@@ -30,11 +30,34 @@ async function prepareImage(filePath, options = {}) {
   }
 
   const buffer = await pipeline.jpeg({ quality: 90 }).toBuffer();
+  const prepared = await sharp(buffer).metadata();
   return {
     buffer,
     base64: buffer.toString('base64'),
     dataUri: `data:image/jpeg;base64,${buffer.toString('base64')}`,
     mediaType: 'image/jpeg',
+    width: prepared.width || width,
+    height: prepared.height || height,
+  };
+}
+
+async function matchSourceFrame(buffer, width, height) {
+  let pipeline = sharp(buffer).rotate();
+  if (width && height) {
+    pipeline = pipeline.resize(width, height, {
+      fit: 'cover',
+      position: 'centre',
+    });
+  }
+  const output = await pipeline.jpeg({ quality: 90 }).toBuffer();
+  const metadata = await sharp(output).metadata();
+  return {
+    buffer: output,
+    base64: output.toString('base64'),
+    dataUri: `data:image/jpeg;base64,${output.toString('base64')}`,
+    mediaType: 'image/jpeg',
+    width: metadata.width || width || null,
+    height: metadata.height || height || null,
   };
 }
 
@@ -58,4 +81,11 @@ function stripDataUri(value) {
   return text;
 }
 
-module.exports = { prepareImage, prepareImageFromBuffer, stripDataUri, MIN_SIDE, MAX_SIDE };
+module.exports = {
+  prepareImage,
+  prepareImageFromBuffer,
+  matchSourceFrame,
+  stripDataUri,
+  MIN_SIDE,
+  MAX_SIDE,
+};

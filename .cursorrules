@@ -10,7 +10,7 @@ Backend:
 - Node.js + Express
 - Sharp (image processing)
 - Multer (file uploads)
-- APIs: Kling AI, Claude AI
+- APIs: Kling AI, Claude AI, Gemini / Nano Banana image editing
 
 Frontend:
 - React 18
