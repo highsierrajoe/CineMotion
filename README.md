@@ -125,6 +125,7 @@ KLING_API_KEY=your-kling-key
 GEMINI_API_KEY=your-gemini-key
 GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1
 END_FRAME_PROVIDER=auto
+FFMPEG_PATH=/opt/homebrew/bin/ffmpeg
 ```
 
 4. In Resolve: **Workspace > Scripts > CineMotion**.
@@ -134,7 +135,7 @@ END_FRAME_PROVIDER=auto
 1. Choose Camera Move, AI Transition, or Shadow Timelapse.
 2. Grab frames from the playhead, timeline In/Out marks, two selected clips, or Media Pool stills.
 3. For a still-to-transition shot, choose single-frame, generate an end frame, or supply an after frame. For Day to Night, Camera Motion defaults to Dolly Forward and can be switched to Orbit Left or Static (No Motion).
-4. Generate. A progress bar shows stage, elapsed time, and percent while Kling works. The clip downloads to `~/Movies/CineMotion/<Project>/<YYYYMMDD>/`, imports into the `CineMotion` bin, and appends to the active timeline by default. Use **Stop** to cancel an in-flight generation or poll loop. The Log window records milestones only: frame grab, submission, download, timeline import, stop/cancellation, and errors.
+4. Generate. A progress bar shows stage, elapsed time, and percent while Kling works. The clip downloads to `~/Movies/CineMotion/<Project>/<YYYYMMDD>/` under a unique name such as `DSC05560-camera-dolly-forward-123345.mp4`, imports into the `CineMotion` bin, and appends to the active timeline by default. Existing clips are never overwritten. Before import, `ffmpeg` remuxes the MP4 to video-only so Resolve does not decode Kling's empty AAC track; if `ffmpeg` is unavailable the original file is imported and a warning is logged. Use **Stop** to cancel an in-flight generation or poll loop. The Log window records milestones only: frame grab, submission, download, timeline import, stop/cancellation, and errors.
 
 The plugin uses only the Python standard library so it can run inside Resolve's bundled interpreter.
 
@@ -147,7 +148,7 @@ The plugin uses only the Python standard library so it can run inside Resolve's 
 - `POST /api/generate-video` — multipart `image`, optional `endImage`, plus feature settings. For `feature=transition` and `transition=day-to-night`, optional `timelapseMotion` may be `none` (static), `dolly-forward`, or `orbit-counter`. Moving values run a four-stage pipeline under one `jobId`.
 - `GET /api/status/:jobId` — poll Kling task status, or live `stage` / `stageLabel` / `progress` for a moving twilight job
 - `POST /api/cancel/:jobId` — stop an in-flight job
-- `GET /api/download/:jobId` — download the finished MP4
+- `GET /api/download/:jobId` — download the finished MP4. When `ffmpeg` is available the audio track is stripped; otherwise the original Kling file is returned.
 
 ### Moving twilight timelapse
 

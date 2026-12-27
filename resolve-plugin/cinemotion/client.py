@@ -12,6 +12,7 @@ import urllib.request
 from .end_frame import generate_end_frame
 from .gemini import GeminiClient
 from .kling import KlingClient, interruptible_sleep, raise_if_stopped
+from .media import save_downloaded_clip
 from .prompts import (
     MOVING_TWILIGHT_BACKEND_REQUIRED,
     build_prompt,
@@ -207,8 +208,13 @@ class CineMotionClient:
             result["endFrameProvider"] = self.last_end_frame_provider
         return result
 
-    def download_video(self, video_url, dest_path, should_stop=None):
-        raise_if_stopped(should_stop)
-        self.kling.download(video_url, dest_path)
-        raise_if_stopped(should_stop)
-        return dest_path
+    def download_video(self, video_url, dest_path, should_stop=None, log=None):
+        def _download(tmp_path):
+            self.kling.download(video_url, tmp_path)
+
+        return save_downloaded_clip(
+            _download,
+            dest_path,
+            should_stop=should_stop,
+            log=log,
+        )

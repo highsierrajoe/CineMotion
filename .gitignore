@@ -35,4 +35,5 @@ npm-debug.log*
 
 # Temporary
 *.tmp
+*.tmp.mp4
 .cache/

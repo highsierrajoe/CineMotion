@@ -15,6 +15,7 @@ import traceback
 
 from .client import CineMotionClient
 from .kling import GenerationCancelled, raise_if_stopped
+from .media import allocate_clip_path
 from .prompts import (
     DEFAULT_TIMELAPSE_MOTION_LABEL,
     LISTED_CAMERA_MOVES,
@@ -799,7 +800,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 items["TimelapseMotion"].CurrentText or DEFAULT_TIMELAPSE_MOTION_LABEL
             ) or "dolly-forward",
             "append": bool(items["Append"].Checked),
-            "dest_name": f"{feature}-{move or transition}.mp4",
+            "source_path": state["before"],
+            "clip_label": move or transition,
         }
 
     def finish_run(stage="Idle", percent=0):
@@ -977,9 +979,19 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     state["events"].put(("log", f"End frame generated with {result.get('endFrameProvider')}"))
                 if not video_url:
                     raise RuntimeError(result.get("error") or "No video URL returned")
-                dest = os.path.join(bridge.output_dir(), request["dest_name"])
+                dest = allocate_clip_path(
+                    bridge.output_dir(),
+                    request["feature"],
+                    request["clip_label"],
+                    source_path=request.get("source_path"),
+                )
                 state["events"].put(("progress", {"status": "downloading", "progress": 96}))
-                client.download_video(video_url, dest, should_stop=state["stop"].is_set)
+                dest = client.download_video(
+                    video_url,
+                    dest,
+                    should_stop=state["stop"].is_set,
+                    log=lambda message: state["events"].put(("log", message)),
+                )
                 raise_if_stopped(state["stop"].is_set)
                 state["events"].put(("log", f"Downloaded {dest}"))
                 bridge.import_clip(dest, append=request["append"])
