@@ -170,7 +170,7 @@ function getCameraMove(id) {
   return MOVE_BY_ID[resolveMoveId(id)] || MOVE_BY_ID['dolly-forward'];
 }
 
-function buildCameraPrompt({ movement, duration = 5, extra = '' } = {}) {
+function buildCameraPrompt({ movement, duration = 3, extra = '' } = {}) {
   const move = getCameraMove(movement);
   const suffix = extra ? ` ${extra.trim()}` : '';
   return `${move.prompt} Duration ${duration} seconds, 24fps cinematic real-estate look.${suffix}`.trim();

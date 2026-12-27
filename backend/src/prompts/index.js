@@ -13,7 +13,7 @@ const { TIMELAPSE_MOTIONS } = require('../movingTwilight');
 
 function buildPromptForRequest(body = {}) {
   const feature = body.feature || 'camera';
-  const duration = Number.parseInt(body.duration, 10) || 5;
+  const duration = Number.parseInt(body.duration, 10) || 3;
   if (feature === 'transition') {
     return buildTransitionPrompt({
       transition: body.transition || body.movement,

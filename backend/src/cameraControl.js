@@ -79,7 +79,7 @@ function planCameraRequest(params = {}, config = {}) {
   const feature = params.feature || 'camera';
   const movement = params.movement;
   const requestedModel = params.model || config.model || 'kling-4.0';
-  const duration = params.duration || config.duration || 5;
+  const duration = params.duration || config.duration || 3;
   const mode = params.mode || config.mode || 'pro';
   const resolution = normalizeResolution(
     params.resolution || config.resolution,

@@ -91,7 +91,7 @@ function createKlingClient(options = {}) {
     if (hasEndFrame && !caps.firstLast) {
       throw new KlingError(`${model} does not support start + end frame generation. Choose kling-4.0, kling-3.0, or kling-2.6.`, { status: 400 });
     }
-    const duration = normalizeDuration(params.duration || config.duration, model);
+    const duration = normalizeDuration(params.duration == null || params.duration === '' ? config.duration : params.duration, model);
     const resolution = normalizeResolution(
       params.resolution || config.resolution,
       params.mode || config.mode,
@@ -133,7 +133,7 @@ function createKlingClient(options = {}) {
   function buildLegacyBody(params) {
     const modelName = legacyModelName(params.model || 'kling-v2-6');
     const durationModel = modelName === 'kling-v3' ? 'kling-3.0' : 'kling-2.6';
-    const duration = String(normalizeDuration(params.duration || config.duration, durationModel));
+    const duration = String(normalizeDuration(params.duration == null || params.duration === '' ? config.duration : params.duration, durationModel));
     const mode = normalizeMode(params.mode || config.mode) === 'standard' ? 'std' : 'pro';
     const body = {
       model_name: modelName,

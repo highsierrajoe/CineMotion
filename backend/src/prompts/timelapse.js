@@ -18,7 +18,7 @@ const TIMELAPSE = {
   ].join(' '),
 };
 
-function buildTimelapsePrompt({ duration = 10 } = {}) {
+function buildTimelapsePrompt({ duration = 3 } = {}) {
   return `${TIMELAPSE.prompt} Duration ${duration} seconds.`;
 }
 

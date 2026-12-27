@@ -79,7 +79,7 @@ class CineMotionClient:
                 parsed = {}
             raise RuntimeError(f"HTTP {err.code}: {parsed.get('error') or parsed.get('message') or body}") from err
 
-    def generate(self, start_path, feature="camera", duration=5, resolution="1080p", mode="pro",
+    def generate(self, start_path, feature="camera", duration=3, resolution="1080p", mode="pro",
                  model=None, movement="dolly-forward", transition="day-to-night",
                  season_pair="summer-autumn", workflow="single-frame", end_path=None,
                  custom_prompt="", prompt=None, on_progress=None, should_stop=None,

@@ -7,7 +7,18 @@ const fs = require('fs').promises;
 const path = require('path');
 require('dotenv').config();
 
-const { loadConfig, normalizeDuration, normalizeResolution, normalizeMode, normalizeModel, resolveEndFrameProvider } = require('./src/config');
+const {
+  loadConfig,
+  normalizeDuration,
+  normalizeResolution,
+  normalizeMode,
+  normalizeModel,
+  resolveEndFrameProvider,
+  validateDuration,
+  getDurationBounds,
+  modelDurationCaps,
+  DEFAULT_DURATION,
+} = require('./src/config');
 const { prepareImage, prepareImageFromBuffer } = require('./src/image');
 const { createJobStore } = require('./src/jobs');
 const { createKlingClient } = require('./src/providers/kling');
@@ -62,10 +73,23 @@ function sendError(res, error) {
   });
 }
 
+function durationError(result) {
+  const error = new Error(result.error);
+  error.status = 400;
+  error.code = 'invalid_duration';
+  return error;
+}
+
+function resolveRequestDuration(rawDuration, model) {
+  const result = validateDuration(rawDuration, model, config.kling.duration);
+  if (!result.ok) throw durationError(result);
+  return result.duration;
+}
+
 function generationSettings(body = {}) {
   const model = normalizeModel(body.model || config.kling.model);
   const mode = normalizeMode(body.mode || config.kling.mode);
-  const duration = normalizeDuration(body.duration || config.kling.duration, model);
+  const duration = resolveRequestDuration(body.duration, model);
   const hasEndFrame = Boolean(body.hasEndFrame);
   const resolution = normalizeResolution(body.resolution || config.kling.resolution, mode, model, hasEndFrame);
   return {
@@ -120,6 +144,11 @@ app.get('/health', (req, res) => {
     provider: 'kling',
     promptModel: config.promptModel,
     videoModel: config.kling.model,
+    duration: config.kling.duration,
+    defaultDuration: DEFAULT_DURATION,
+    minDuration: getDurationBounds(config.kling.model).min,
+    maxDuration: getDurationBounds(config.kling.model).max,
+    modelDurations: modelDurationCaps(),
     endFrameProvider: resolveEndFrameProvider(config),
     endFrameProviderSetting: config.endFrameProvider,
     geminiImageModel: config.gemini.model,
@@ -133,6 +162,7 @@ app.get('/api/catalog', (req, res) => {
       model: config.kling.model,
       mode: config.kling.mode,
       duration: config.kling.duration,
+      defaultDuration: DEFAULT_DURATION,
       resolution: config.kling.resolution,
       aspectRatio: config.kling.aspectRatio,
       promptModel: config.promptModel,
@@ -146,6 +176,10 @@ app.get('/api/catalog', (req, res) => {
       'kling-2.6': ['720p', '1080p'],
       'kling-v3': ['720p', '1080p'],
     },
+    modelDurations: {
+      ...modelDurationCaps(),
+      'kling-v3': modelDurationCaps()['kling-3.0'],
+    },
     cameraControl: {
       mode: config.kling.cameraControl,
       model: config.kling.cameraControlModel,
@@ -157,7 +191,7 @@ app.post('/api/generate-prompt', upload.single('image'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No image file uploaded' });
     const image = await prepareImage(req.file.path);
-    const duration = Number.parseInt(req.body.duration, 10) || 5;
+    const duration = resolveRequestDuration(req.body.duration, req.body.model || config.kling.model);
     const feature = req.body.feature || 'camera';
     const instruction = claudeInstruction({
       feature,

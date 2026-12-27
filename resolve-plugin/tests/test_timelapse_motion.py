@@ -37,6 +37,9 @@ class FakeUI:
     def ComboBox(self, spec):
         return type("W", (), spec)()
 
+    def SpinBox(self, spec):
+        return type("W", (), spec)()
+
     def CheckBox(self, spec):
         return type("W", (), spec)()
 

@@ -41,6 +41,8 @@ export const SEASON_PAIRS = [
 
 export const FLAGSHIP_MODELS = ['kling-4.0', 'kling-4.5-preview', 'kling-4.0-flash'];
 
+export const DEFAULT_DURATION = 3;
+
 export const MODEL_RESOLUTIONS = {
   'kling-4.0': ['720p', '1080p', '4k'],
   'kling-4.5-preview': ['480p', '1080p'],
@@ -50,8 +52,37 @@ export const MODEL_RESOLUTIONS = {
   'kling-2.6': ['720p', '1080p'],
 };
 
+export const MODEL_DURATIONS = {
+  'kling-4.0': { minDuration: 3, maxDuration: 30, defaultDuration: 3, allowedDurations: range(3, 30), continuous: true, label: '3–30s' },
+  'kling-4.5-preview': { minDuration: 3, maxDuration: 45, defaultDuration: 3, allowedDurations: range(3, 45), continuous: true, label: '3–45s' },
+  'kling-4.0-flash': { minDuration: 3, maxDuration: 20, defaultDuration: 3, allowedDurations: range(3, 20), continuous: true, label: '3–20s' },
+  'kling-3.0': { minDuration: 3, maxDuration: 15, defaultDuration: 3, allowedDurations: range(3, 15), continuous: true, label: '3–15s' },
+  'kling-v3': { minDuration: 3, maxDuration: 15, defaultDuration: 3, allowedDurations: range(3, 15), continuous: true, label: '3–15s' },
+  'kling-2.6': { minDuration: 5, maxDuration: 10, defaultDuration: 5, allowedDurations: [5, 10], continuous: false, label: '5 or 10s' },
+};
+
+function range(min, max) {
+  const values = [];
+  for (let value = min; value <= max; value += 1) values.push(value);
+  return values;
+}
+
 export function resolutionsForModel(model) {
   return MODEL_RESOLUTIONS[model] || MODEL_RESOLUTIONS['kling-4.0'];
+}
+
+export function durationCapsForModel(model, catalogCaps) {
+  return (catalogCaps && catalogCaps[model]) || MODEL_DURATIONS[model] || MODEL_DURATIONS['kling-4.0'];
+}
+
+export function clampDuration(model, duration, catalogCaps) {
+  const caps = durationCapsForModel(model, catalogCaps);
+  const requested = Number.parseInt(duration, 10);
+  if (!Number.isInteger(requested)) return caps.defaultDuration;
+  if (caps.allowedDurations.includes(requested)) return requested;
+  return caps.allowedDurations.reduce((best, value) => (
+    Math.abs(value - requested) < Math.abs(best - requested) ? value : best
+  ), caps.allowedDurations[0]);
 }
 
 export function clampResolution(model, resolution) {

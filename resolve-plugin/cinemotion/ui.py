@@ -14,7 +14,13 @@ import time
 import traceback
 
 from .client import CineMotionClient
-from .kling import GenerationCancelled, raise_if_stopped
+from .kling import (
+    GenerationCancelled,
+    clamp_duration,
+    duration_bounds,
+    duration_label,
+    raise_if_stopped,
+)
 from .media import allocate_clip_path
 from .prompts import (
     DEFAULT_TIMELAPSE_MOTION_LABEL,
@@ -30,6 +36,9 @@ APPEND_TO_TIMELINE_DEFAULT = True
 PROGRESS_BAR_WIDTH = 28
 PROGRESS_KIND_NATIVE = "native"
 PROGRESS_KIND_LABEL = "label"
+DURATION_KIND_SPIN = "spin"
+DURATION_KIND_COMBO = "combo"
+DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
 GENERATION_CONTROL_IDS = (
     "Grab",
@@ -502,6 +511,115 @@ def native_progress_bar_available(ui):
     return callable(getattr(ui, "ProgressBar", None))
 
 
+def native_duration_spin_available(ui):
+    return callable(getattr(ui, "SpinBox", None))
+
+
+def duration_widget_candidates(ui):
+    kinds = []
+    if native_duration_spin_available(ui):
+        kinds.append(DURATION_KIND_SPIN)
+    kinds.append(DURATION_KIND_COMBO)
+    return kinds
+
+
+def duration_field_label(model=DEFAULT_DURATION_MODEL):
+    return f"Duration ({duration_label(model)})"
+
+
+def duration_combo_items(model=DEFAULT_DURATION_MODEL):
+    return [str(value) for value in duration_bounds(model)["allowed"]]
+
+
+def duration_spin_attrs(model=DEFAULT_DURATION_MODEL):
+    bounds = duration_bounds(model)
+    return {
+        "ID": "Duration",
+        "Minimum": bounds["min"],
+        "Maximum": bounds["max"],
+        "Value": bounds["default"],
+        "SingleStep": 1,
+        "Suffix": "s",
+        "Weight": 0.2,
+    }
+
+
+def _duration_widget_element(ui, kind, model=DEFAULT_DURATION_MODEL):
+    if kind == DURATION_KIND_SPIN:
+        factory = getattr(ui, "SpinBox", None)
+        if not callable(factory):
+            raise RuntimeError("Fusion UIManager SpinBox is unavailable")
+        return factory(duration_spin_attrs(model))
+    return ui.ComboBox({"ID": "Duration", "Weight": 0.2})
+
+
+def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
+    if widget is None:
+        return duration_bounds(model)["default"]
+    combo_like = hasattr(widget, "AddItems") or getattr(widget, "kind", None) == "ComboBox"
+    if combo_like:
+        text = getattr(widget, "CurrentText", None)
+        if text not in (None, ""):
+            return clamp_duration(text, model)
+    value = getattr(widget, "Value", None)
+    if value not in (None, ""):
+        try:
+            return clamp_duration(int(value), model)
+        except (TypeError, ValueError):
+            pass
+    text = getattr(widget, "CurrentText", None)
+    if text not in (None, ""):
+        return clamp_duration(text, model)
+    return duration_bounds(model)["default"]
+
+
+def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN):
+    bounds = duration_bounds(model)
+    widget = _item(items, "Duration")
+    label = _item(items, "DurationLabel")
+    set_widget_text(label, duration_field_label(model))
+    if widget is None:
+        return bounds["default"]
+    current = read_duration_widget(widget, model)
+    clamped = clamp_duration(current, model)
+    if kind == DURATION_KIND_COMBO or not native_duration_spin_available_widget(widget):
+        try:
+            widget.Clear()
+        except Exception:
+            pass
+        try:
+            widget.AddItems(duration_combo_items(model))
+            widget.CurrentText = str(clamped)
+        except Exception:
+            pass
+        return clamped
+    try:
+        widget.Minimum = bounds["min"]
+        widget.Maximum = bounds["max"]
+        widget.Value = clamped
+        widget.SingleStep = 1
+        widget.Suffix = "s"
+    except Exception:
+        try:
+            widget["Minimum"] = bounds["min"]
+            widget["Maximum"] = bounds["max"]
+            widget["Value"] = clamped
+        except Exception:
+            pass
+    return clamped
+
+
+def native_duration_spin_available_widget(widget):
+    if widget is None:
+        return False
+    kind = getattr(widget, "kind", None)
+    if kind == "SpinBox":
+        return True
+    if kind == "ComboBox" or hasattr(widget, "AddItems"):
+        return False
+    return hasattr(widget, "Value")
+
+
 def progress_widget_candidates(ui):
     kinds = []
     if native_progress_bar_available(ui):
@@ -573,7 +691,9 @@ def reset_progress(items, kind, stage="Idle"):
     return apply_progress(items, kind, 0, progress_status_label(stage, 0, 0))
 
 
-def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL):
+def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL, duration_kind=None):
+    if duration_kind is None:
+        duration_kind = DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
     return [
         ui.VGroup({"Spacing": 8}, [
             ui.Label({"Text": "High Sierra Media  ·  Kling camera moves, transitions, and timelapse", "Weight": 0}),
@@ -606,8 +726,8 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL):
                 ui.ComboBox({"ID": "Workflow", "Weight": 0.7}),
             ]),
             ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Duration / Resolution / Mode", "Weight": 0.4}),
-                ui.ComboBox({"ID": "Duration", "Weight": 0.2}),
+                ui.Label({"ID": "DurationLabel", "Text": duration_field_label(), "Weight": 0.4}),
+                _duration_widget_element(ui, duration_kind),
                 ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
                 ui.ComboBox({"ID": "Mode", "Weight": 0.2}),
             ]),
@@ -631,18 +751,20 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL):
 
 
 def create_main_window(dispatcher, ui):
-    """Create the plugin window, falling back if Fusion rejects ProgressBar."""
+    """Create the plugin window, falling back if Fusion rejects ProgressBar or SpinBox."""
     last_error = None
-    for kind in progress_widget_candidates(ui):
-        try:
-            window = dispatcher.AddWindow(
-                {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 800]},
-                build_main_layout(ui, kind),
-            )
-            return window, kind
-        except Exception as error:
-            last_error = error
-            continue
+    for progress_kind in progress_widget_candidates(ui):
+        for duration_kind in duration_widget_candidates(ui):
+            try:
+                window = dispatcher.AddWindow(
+                    {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 800]},
+                    build_main_layout(ui, progress_kind, duration_kind),
+                )
+                window._cinemotion_duration_kind = duration_kind
+                return window, progress_kind
+            except Exception as error:
+                last_error = error
+                continue
     if last_error is not None:
         raise last_error
     raise ResolveBridgeError("Could not create the CineMotion window")
@@ -701,6 +823,9 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     season_ids = list(SEASON_PAIRS.keys())
 
     window, progress_kind = create_main_window(dispatcher, ui)
+    duration_kind = getattr(window, "_cinemotion_duration_kind", None) or (
+        DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
+    )
 
     items = window.GetItems()
     items["Feature"].AddItems(["camera", "transition", "timelapse"])
@@ -711,10 +836,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     items["Season"].AddItems(season_ids)
     items["Source"].AddItems(["playhead", "in-out", "selected-clips", "media-pool"])
     items["Workflow"].AddItems(["single-frame", "generated-end-frame", "two-frame"])
-    items["Duration"].AddItems(["5", "10"])
     items["Resolution"].AddItems(["480p", "720p", "1080p", "4k"])
     items["Mode"].AddItems(["pro", "standard"])
     items["Model"].AddItems(["kling-4.0", "kling-4.5-preview", "kling-4.0-flash", "kling-3.0", "kling-v3", "kling-2.6"])
+    items["Model"].CurrentText = DEFAULT_DURATION_MODEL
+    configure_duration_widget(items, items["Model"].CurrentText or DEFAULT_DURATION_MODEL, duration_kind)
     items["Append"].Checked = APPEND_TO_TIMELINE_DEFAULT
     set_generation_controls(items, running=False)
 
@@ -727,6 +853,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "worker": None,
         "timer": None,
         "progress_kind": progress_kind,
+        "duration_kind": duration_kind,
         "progress": 0,
         "stage": "Idle",
         "started_at": None,
@@ -788,7 +915,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             "start_path": state["before"],
             "end_path": end_path,
             "feature": feature,
-            "duration": int(items["Duration"].CurrentText),
+            "duration": read_duration_widget(items["Duration"], items["Model"].CurrentText),
             "resolution": items["Resolution"].CurrentText,
             "mode": items["Mode"].CurrentText,
             "model": items["Model"].CurrentText,
@@ -1050,6 +1177,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if not state["running"]:
             sync_timelapse_motion_controls()
 
+    def on_model_changed(_event=None):
+        if state["running"]:
+            return
+        configure_duration_widget(
+            items,
+            items["Model"].CurrentText or DEFAULT_DURATION_MODEL,
+            state["duration_kind"],
+        )
+
     window.On.CineMotionWin.Close = close
     window.On.Grab.Clicked = grab
     window.On.Generate.Clicked = generate
@@ -1059,6 +1195,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     try:
         window.On.Feature.CurrentIndexChanged = on_feature_or_transition
         window.On.Transition.CurrentIndexChanged = on_feature_or_transition
+        window.On.Model.CurrentIndexChanged = on_model_changed
     except Exception:
         pass
     window.Show()

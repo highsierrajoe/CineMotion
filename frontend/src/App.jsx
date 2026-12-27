@@ -3,7 +3,7 @@ import {
   Camera, Upload, Trash2, Download, Film, Loader, CheckCircle, XCircle,
   Clock, RefreshCw, Edit3, Sparkles, Play, Pause, RotateCcw, Monitor, Moon, Timer,
 } from 'lucide-react';
-import { CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS, FEATURES, FLAGSHIP_MODELS, resolutionsForModel, clampResolution } from './catalog';
+import { CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS, FEATURES, FLAGSHIP_MODELS, DEFAULT_DURATION, resolutionsForModel, clampResolution, durationCapsForModel, clampDuration } from './catalog';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3001/api';
 
@@ -19,8 +19,9 @@ const PhotoToVideoApp = () => {
     model: 'kling-4.0',
     mode: 'pro',
     resolution: '1080p',
-    duration: 5,
+    duration: DEFAULT_DURATION,
   });
+  const [modelDurations, setModelDurations] = useState(null);
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -28,6 +29,7 @@ const PhotoToVideoApp = () => {
       .then((response) => response.json())
       .then((data) => {
         if (data.defaults) setDefaults((prev) => ({ ...prev, ...data.defaults }));
+        if (data.modelDurations) setModelDurations(data.modelDurations);
       })
       .catch(() => {});
   }, []);
@@ -45,7 +47,7 @@ const PhotoToVideoApp = () => {
       transition: 'day-to-night',
       seasonPair: 'summer-autumn',
       workflow: 'single-frame',
-      duration: defaults.duration || 5,
+      duration: clampDuration(defaults.model || 'kling-4.0', defaults.duration || DEFAULT_DURATION, modelDurations),
       resolution: clampResolution(defaults.model || 'kling-4.0', defaults.resolution || '1080p'),
       mode: defaults.mode || 'pro',
       model: defaults.model || 'kling-4.0',
@@ -81,7 +83,8 @@ const PhotoToVideoApp = () => {
       formData.append('movement', photo.movement);
       formData.append('transition', photo.transition);
       formData.append('seasonPair', photo.seasonPair);
-      formData.append('duration', String(photo.duration));
+      formData.append('duration', String(clampDuration(photo.model, photo.duration, modelDurations)));
+      formData.append('model', photo.model);
 
       const response = await fetch(`${API_BASE_URL}/generate-prompt`, {
         method: 'POST',
@@ -111,7 +114,7 @@ const PhotoToVideoApp = () => {
           movement: photo.movement,
           transition: photo.transition,
           seasonPair: photo.seasonPair,
-          duration: photo.duration,
+          duration: clampDuration(photo.model, photo.duration, modelDurations),
           hasEndFrame: Boolean(photo.endFile) || photo.workflow === 'two-frame',
         }),
       });
@@ -147,7 +150,7 @@ const PhotoToVideoApp = () => {
     formData.append('transition', photo.transition);
     formData.append('seasonPair', photo.seasonPair);
     formData.append('workflow', photo.workflow);
-    formData.append('duration', String(photo.duration));
+    formData.append('duration', String(clampDuration(photo.model, photo.duration, modelDurations)));
     formData.append('resolution', photo.resolution);
     formData.append('mode', photo.mode);
     formData.append('model', photo.model);
@@ -437,14 +440,26 @@ const PhotoToVideoApp = () => {
 
                     <div className="grid grid-cols-2 gap-3 mb-4">
                       <div>
-                        <label className="text-sm font-medium text-slate-300 mb-2 block">Duration</label>
-                        <div className="flex gap-2">
-                          {[5, 10].map((value) => (
-                            <button key={value} onClick={() => updatePhoto(photo.id, { duration: value })} className={`flex-1 py-2 rounded-lg ${photo.duration === value ? 'bg-blue-600' : 'bg-slate-700/50'}`}>
-                              {value}s
-                            </button>
-                          ))}
-                        </div>
+                        <label className="text-sm font-medium text-slate-300 mb-2 block">
+                          Duration ({durationCapsForModel(photo.model, modelDurations).label})
+                        </label>
+                        <input
+                          type="number"
+                          min={durationCapsForModel(photo.model, modelDurations).minDuration}
+                          max={durationCapsForModel(photo.model, modelDurations).maxDuration}
+                          step={1}
+                          value={photo.duration}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            if (next === '') {
+                              updatePhoto(photo.id, { duration: '' });
+                              return;
+                            }
+                            updatePhoto(photo.id, { duration: Number.parseInt(next, 10) });
+                          }}
+                          onBlur={() => updatePhoto(photo.id, { duration: clampDuration(photo.model, photo.duration, modelDurations) })}
+                          className="w-full py-2 px-3 rounded-lg bg-slate-700/50 text-slate-100"
+                        />
                       </div>
                       <div>
                         <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-2"><Monitor className="w-4 h-4" /> Resolution</label>
@@ -475,7 +490,11 @@ const PhotoToVideoApp = () => {
                           value={photo.model}
                           onChange={(e) => {
                             const model = e.target.value;
-                            updatePhoto(photo.id, { model, resolution: clampResolution(model, photo.resolution) });
+                            updatePhoto(photo.id, {
+                              model,
+                              resolution: clampResolution(model, photo.resolution),
+                              duration: clampDuration(model, photo.duration, modelDurations),
+                            });
                           }}
                           className="w-full py-2 px-3 rounded-lg bg-slate-700/50 text-slate-100"
                         >

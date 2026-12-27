@@ -52,6 +52,20 @@ def encode_jwt(access_key: str, secret_key: str, now: int | None = None) -> str:
     return f"{header}.{payload}.{_b64url(signature)}"
 
 
+DEFAULT_DURATION = 3
+
+# Official Kling image-to-video duration bounds.
+# 2.6 accepts only 5s or 10s; later models accept any integer in [min, max].
+MODEL_DURATIONS = {
+    "kling-4.0": {"min": 3, "max": 30, "allowed": list(range(3, 31))},
+    "kling-4.5-preview": {"min": 3, "max": 45, "allowed": list(range(3, 46))},
+    "kling-4.0-flash": {"min": 3, "max": 20, "allowed": list(range(3, 21))},
+    "kling-3.0": {"min": 3, "max": 15, "allowed": list(range(3, 16))},
+    "kling-3.0-turbo": {"min": 3, "max": 15, "allowed": list(range(3, 16))},
+    "kling-v3": {"min": 3, "max": 15, "allowed": list(range(3, 16))},
+    "kling-2.6": {"min": 5, "max": 10, "allowed": [5, 10]},
+}
+
 MODEL_RESOLUTIONS = {
     "kling-4.0": ["720p", "1080p", "4k"],
     "kling-4.5-preview": ["480p", "1080p"],
@@ -63,6 +77,58 @@ MODEL_RESOLUTIONS = {
 
 
 RESOLUTION_RANK = {"360p": 360, "480p": 480, "540p": 540, "720p": 720, "1080p": 1080, "4k": 2160}
+
+
+def duration_bounds(model):
+    caps = MODEL_DURATIONS.get(model or "kling-4.0", MODEL_DURATIONS["kling-4.0"])
+    allowed = list(caps["allowed"])
+    default = DEFAULT_DURATION if DEFAULT_DURATION in allowed else caps["min"]
+    continuous = allowed == list(range(caps["min"], caps["max"] + 1))
+    return {
+        "min": caps["min"],
+        "max": caps["max"],
+        "default": default,
+        "allowed": allowed,
+        "continuous": continuous,
+    }
+
+
+def duration_label(model):
+    bounds = duration_bounds(model)
+    if not bounds["continuous"]:
+        return " or ".join(str(value) for value in bounds["allowed"]) + "s"
+    return f"{bounds['min']}–{bounds['max']}s"
+
+
+def parse_integer_duration(value):
+    if value in (None, ""):
+        return None
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if value.is_integer() else None
+    text = str(value).strip()
+    if text.endswith("s") and text[:-1].lstrip("-").isdigit():
+        text = text[:-1]
+    if text.lstrip("-").isdigit():
+        return int(text)
+    return None
+
+
+def clamp_duration(duration, model):
+    bounds = duration_bounds(model)
+    requested = parse_integer_duration(duration)
+    if requested is None:
+        return bounds["default"]
+    if requested in bounds["allowed"]:
+        return requested
+    return min(bounds["allowed"], key=lambda value: (abs(value - requested), value))
+
+
+def normalize_duration(duration, model):
+    return clamp_duration(duration, model)
 
 
 def normalize_resolution(model, resolution):
@@ -130,12 +196,13 @@ class KlingClient:
             raise KlingError(payload.get("message") or "Kling request failed", status=status, body=payload)
         return payload
 
-    def create_image_to_video(self, start_image, prompt, duration=5, resolution="1080p",
+    def create_image_to_video(self, start_image, prompt, duration=DEFAULT_DURATION, resolution="1080p",
                               end_image=None, model=None, aspect_ratio="16:9",
                               feature="camera", movement=None, camera_control=None,
                               negative_prompt=None, audio=None):
         from .prompts import MOVE_CONTROLS, NEGATIVE_PROMPT
         model = model or self.model
+        duration = normalize_duration(duration, model)
         resolution = normalize_resolution(model, resolution)
         negative_prompt = negative_prompt or NEGATIVE_PROMPT
         control = camera_control
@@ -149,12 +216,13 @@ class KlingClient:
         )
         if use_control:
             control = control or MOVE_CONTROLS.get(movement)
+            control_duration = normalize_duration(duration, "kling-v3")
             body = {
                 "model_name": "kling-v3",
                 "image": strip_data_uri(start_image),
                 "prompt": prompt,
                 "negative_prompt": negative_prompt,
-                "duration": str(int(duration)),
+                "duration": str(control_duration),
                 "mode": "pro" if resolution != "720p" else "std",
                 "camera_control": control,
             }

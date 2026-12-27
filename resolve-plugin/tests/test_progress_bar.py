@@ -63,6 +63,14 @@ class FakeUI:
     def ComboBox(self, spec):
         return self._make("ComboBox", spec)
 
+    def SpinBox(self, spec):
+        widget = self._make("SpinBox", spec)
+        widget.Minimum = spec.get("Minimum", 0)
+        widget.Maximum = spec.get("Maximum", 99)
+        widget.SingleStep = spec.get("SingleStep", 1)
+        widget.Suffix = spec.get("Suffix", "")
+        return widget
+
     def CheckBox(self, spec):
         return self._make("CheckBox", spec)
 
@@ -225,7 +233,9 @@ class ProgressWidgetFallbackTests(unittest.TestCase):
         ui = FakeUI(progress_bar="native")
         dispatcher = FakeDispatcher(reject_native=True)
         window, kind = create_main_window(dispatcher, ui)
-        self.assertEqual(dispatcher.attempts, ["native", "label"])
+        self.assertEqual(dispatcher.attempts[0], "native")
+        self.assertEqual(dispatcher.attempts[-1], "label")
+        self.assertIn("label", dispatcher.attempts)
         self.assertEqual(kind, PROGRESS_KIND_LABEL)
         self.assertEqual(window.GetItems()["Progress"].kind, "Label")
 

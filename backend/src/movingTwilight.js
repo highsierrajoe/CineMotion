@@ -5,6 +5,7 @@ const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
 const {
+  getDurationBounds,
   normalizeDuration,
   normalizeMode,
   normalizeResolution,
@@ -82,7 +83,11 @@ function selectStage1Settings({ resolution, mode, duration } = {}) {
   }
   const requested = String(resolution || '').toLowerCase();
   if (!requested || requested === '720p') {
-    const model = 'kling-4.0-flash';
+    const flashMax = getDurationBounds('kling-4.0-flash').max;
+    const requestedDuration = Number.parseInt(duration, 10);
+    const model = Number.isInteger(requestedDuration) && requestedDuration > flashMax
+      ? 'kling-4.0'
+      : 'kling-4.0-flash';
     return {
       model,
       mode: normalizeMode(mode),

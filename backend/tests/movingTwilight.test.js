@@ -198,7 +198,7 @@ describe('moving twilight orchestrator', () => {
       customPrompt: overrides.customPrompt,
       timelapseMotion: overrides.timelapseMotion || 'dolly-forward',
       settings: {
-        duration: 5,
+        duration: overrides.duration || 5,
         resolution: overrides.resolution || '720p',
         mode: 'pro',
         aspectRatio: '16:9',
@@ -229,6 +229,15 @@ describe('moving twilight orchestrator', () => {
     assert.equal(calls.some((item) => item.type === 'extract'), true);
     const endFrame = calls.find((item) => item.type === 'endFrame');
     assert.match(endFrame.params.prompt, /twilight/i);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('forwards a custom duration to both Kling stages', async () => {
+    const { job, calls, dir } = await runPipeline({ resolution: '720p', duration: 7 });
+    const creates = calls.filter((item) => item.type === 'create');
+    assert.equal(job.status, 'completed');
+    assert.equal(creates[0].params.duration, 7);
+    assert.equal(creates[1].params.duration, 7);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
