@@ -97,6 +97,7 @@ class GenerationControlTests(unittest.TestCase):
             "Feature": FakeWidget(True),
             "Move": FakeWidget(True),
             "Transition": FakeWidget(True),
+            "TimelapseMotion": FakeWidget(True),
             "Season": FakeWidget(True),
             "Source": FakeWidget(True),
             "Workflow": FakeWidget(True),

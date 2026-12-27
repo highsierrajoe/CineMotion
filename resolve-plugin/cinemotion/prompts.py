@@ -72,6 +72,20 @@ END_FRAME_PROMPTS = {
     "seasons": "Same property and camera angle in the target season. Change foliage and seasonal light only.",
 }
 
+TIMELAPSE_MOTION_OPTIONS = (
+    ("dolly-forward", "Dolly Forward"),
+    ("orbit-counter", "Orbit Left"),
+    ("none", "Static (No Motion)"),
+)
+TIMELAPSE_MOTION_LABELS = tuple(label for _id, label in TIMELAPSE_MOTION_OPTIONS)
+TIMELAPSE_MOTION_BY_LABEL = {label: motion_id for motion_id, label in TIMELAPSE_MOTION_OPTIONS}
+TIMELAPSE_MOTION_BY_LABEL.update({motion_id: motion_id for motion_id, _label in TIMELAPSE_MOTION_OPTIONS})
+DEFAULT_TIMELAPSE_MOTION_LABEL = "Dolly Forward"
+MOVING_TWILIGHT_BACKEND_REQUIRED = (
+    "Moving twilight timelapse requires the CineMotion backend. "
+    "Set CINEMOTION_API_URL, or choose Static (No Motion) to use direct Kling mode."
+)
+
 
 NEGATIVE_PROMPT = (
     "warped walls, bent vertical lines, melting architecture, morphing furniture, "
@@ -130,12 +144,42 @@ def timelapse_prompt(duration=10):
     return f"{TIMELAPSE} Duration {duration} seconds."
 
 
+def normalize_timelapse_motion(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return "none"
+    mapped = TIMELAPSE_MOTION_BY_LABEL.get(raw) or TIMELAPSE_MOTION_BY_LABEL.get(raw.lower())
+    if mapped:
+        return mapped
+    lowered = raw.lower().replace("_", "-")
+    if lowered in {"none", "static", "static (no motion)", "static-no-motion"}:
+        return "none"
+    if lowered in {"dolly-forward", "dolly forward"}:
+        return "dolly-forward"
+    if lowered in {"orbit-counter", "orbit-left", "orbit left"}:
+        return "orbit-counter"
+    return None
+
+
+def is_moving_twilight(feature, transition, timelapse_motion, has_end_frame=False):
+    motion = normalize_timelapse_motion(timelapse_motion)
+    return (
+        feature == "transition"
+        and transition == "day-to-night"
+        and motion in {"dolly-forward", "orbit-counter"}
+        and not has_end_frame
+    )
+
+
 def end_frame_prompt(transition, season_pair="summer-autumn", custom=""):
+    custom = str(custom or "").strip()
     if transition == "custom":
         return custom
     prompt = END_FRAME_PROMPTS.get(transition, "")
     if transition == "seasons":
         prompt = f"{prompt} {SEASON_PAIRS.get(season_pair, '')}".strip()
+    if custom:
+        prompt = f"{prompt} {custom}".strip()
     return prompt
 
 

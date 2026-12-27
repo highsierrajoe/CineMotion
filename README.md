@@ -8,6 +8,7 @@ AI video tools for High Sierra Media listing and commercial work. CineMotion tur
 - Start + end frame interpolation for seamless transitions
 - 21 real-estate camera moves with geometry-preserving prompts, structured Kling `camera_control` where supported, and prompt fallback otherwise
 - AI transitions: day-to-night, virtual staging, pond fill, seasons, custom before/after
+- One-click moving twilight timelapse: daytime camera move, extract start/end frames, convert the moved last frame to twilight, then interpolate with Kling start+end frames
 - Gemini / Nano Banana image editing for generated end frames, with Kling kept for video animation
 - Interior shadow timelapse from a single still
 - Claude Vision prompt enhancement with a configurable model ID
@@ -132,7 +133,7 @@ END_FRAME_PROVIDER=auto
 
 1. Choose Camera Move, AI Transition, or Shadow Timelapse.
 2. Grab frames from the playhead, timeline In/Out marks, two selected clips, or Media Pool stills.
-3. For a still-to-transition shot, choose single-frame, generate an end frame, or supply an after frame.
+3. For a still-to-transition shot, choose single-frame, generate an end frame, or supply an after frame. For Day to Night, Camera Motion defaults to Dolly Forward and can be switched to Orbit Left or Static (No Motion).
 4. Generate. A progress bar shows stage, elapsed time, and percent while Kling works. The clip downloads to `~/Movies/CineMotion/<Project>/<YYYYMMDD>/`, imports into the `CineMotion` bin, and appends to the active timeline by default. Use **Stop** to cancel an in-flight generation or poll loop. The Log window records milestones only: frame grab, submission, download, timeline import, stop/cancellation, and errors.
 
 The plugin uses only the Python standard library so it can run inside Resolve's bundled interpreter.
@@ -143,9 +144,21 @@ The plugin uses only the Python standard library so it can run inside Resolve's 
 - `POST /api/generate-prompt` — Claude Vision prompt; returns an error if the model ID is invalid
 - `POST /api/template-prompt` — local template prompt
 - `POST /api/generate-end-frame` — generate a twilight, staging, pond-fill, seasonal, or custom end frame
-- `POST /api/generate-video` — multipart `image`, optional `endImage`, plus feature settings
-- `GET /api/status/:jobId` — poll Kling task status
+- `POST /api/generate-video` — multipart `image`, optional `endImage`, plus feature settings. For `feature=transition` and `transition=day-to-night`, optional `timelapseMotion` may be `none` (static), `dolly-forward`, or `orbit-counter`. Moving values run a four-stage pipeline under one `jobId`.
+- `GET /api/status/:jobId` — poll Kling task status, or live `stage` / `stageLabel` / `progress` for a moving twilight job
+- `POST /api/cancel/:jobId` — stop an in-flight job
 - `GET /api/download/:jobId` — download the finished MP4
+
+### Moving twilight timelapse
+
+When a daytime still should become a moving day-to-night clip, set `timelapseMotion` to `dolly-forward` or `orbit-counter` and omit `endImage`. The backend then:
+
+1. Generates a daytime camera-move clip (`kling-4.0-flash` at 720p, `kling-4.5-preview` at 480p draft, `kling-4.0` at 1080p).
+2. Extracts the first and last frames with `ffmpeg` (clear error if `ffmpeg` is missing).
+3. Converts the moved last frame to twilight with the configured end-frame provider (Gemini Nano Banana by default).
+4. Submits the daytime first frame plus twilight last frame to Kling (`kling-4.0` for 720p/1080p, `kling-4.5-preview` for 480p). `kling-4.0-flash` is not used for this interpolation because it does not support start+end frames.
+
+`customPrompt` on `POST /api/generate-end-frame` is appended for `day-to-night` as well as `custom`.
 
 ## Audit
 

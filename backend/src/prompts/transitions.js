@@ -89,11 +89,16 @@ function buildTransitionPrompt({
 
 function buildEndFramePrompt({ transition = 'day-to-night', seasonPair = 'summer-autumn', customPrompt = '' } = {}) {
   const item = getTransition(transition);
-  if (item.id === 'custom' && customPrompt) return customPrompt.trim();
+  const custom = String(customPrompt || '').trim();
+  if (item.id === 'custom') return custom;
+  let prompt = item.endFramePrompt;
   if (item.id === 'seasons') {
-    return `${item.endFramePrompt} ${seasonPhrase(seasonPair)}`;
+    prompt = `${prompt} ${seasonPhrase(seasonPair)}`;
   }
-  return item.endFramePrompt;
+  if (custom) {
+    prompt = `${prompt} ${custom}`.trim();
+  }
+  return prompt;
 }
 
 function listTransitions() {

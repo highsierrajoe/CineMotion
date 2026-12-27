@@ -270,11 +270,14 @@ function createKlingClient(options = {}) {
     };
   }
 
-  async function waitForTask(taskId, model, onProgress) {
+  async function waitForTask(taskId, model, onProgress, shouldStop) {
     const started = Date.now();
     const timeout = config.pollTimeoutMs || 12 * 60 * 1000;
     const interval = config.pollIntervalMs || 4000;
     while (Date.now() - started < timeout) {
+      if (typeof shouldStop === 'function' && shouldStop()) {
+        throw new KlingError('Generation stopped', { status: 499, code: 'cancelled' });
+      }
       const task = await getTask(taskId, model);
       if (onProgress) onProgress(task);
       if (task.status === 'completed' || task.status === 'failed') return task;

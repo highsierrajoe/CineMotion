@@ -41,6 +41,8 @@ Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`
 
 When the plugin talks to the local backend, the generate-video response includes `endFrameProvider` if an end frame was generated, and the Log window records `End frame generated with gemini` or `End frame generated with kling`. Direct mode uses the same provider selection and writes the Gemini-edited still into Kling two-frame generation.
 
+For Transitions → `day-to-night`, the **Camera Motion** dropdown defaults to **Dolly Forward** (`dolly-forward`). **Orbit Left** (`orbit-counter`) and **Static (No Motion)** (`none`) are also available. Dolly Forward and Orbit Left run the backend four-stage moving twilight pipeline and show live `stageLabel` values from `GET /api/status/:jobId`. That moving workflow requires `CINEMOTION_API_URL`; direct Kling mode supports Static (No Motion) only.
+
 ## Launch
 
 1. Open DaVinci Resolve Studio from the Dock, Finder, or Terminal.
