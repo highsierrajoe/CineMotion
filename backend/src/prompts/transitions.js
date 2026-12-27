@@ -68,7 +68,7 @@ function seasonPhrase(seasonPair) {
 
 function buildTransitionPrompt({
   transition = 'day-to-night',
-  duration = 5,
+  duration = 3,
   seasonPair = 'summer-autumn',
   customPrompt = '',
   hasEndFrame = false,

@@ -59,6 +59,7 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 - Fusion UIManager on Resolve Studio 21.2 does not document a native `ProgressBar` widget. The plugin uses `ui.ProgressBar` only when window creation succeeds, and otherwise draws a Label-based bar so the window still opens.
 - **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bar, and re-enables the controls.
 - **Append generated clip to the active timeline** is checked by default.
+- Duration is a numeric SpinBox (ComboBox fallback if Fusion rejects SpinBox). Default is 3 seconds. The label shows the selected model's allowed range, such as `Duration (3–30s)` for `kling-4.0` or `Duration (5 or 10s)` for `kling-2.6`. Switching models updates the min/max and clamps the current value.
 - Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.
 - Before import, the plugin remuxes Kling MP4s to video-only with `ffmpeg` so Resolve does not try to decode Kling's empty or malformed AAC track. If `ffmpeg` is missing, the original file is imported and a warning is written to the Log.
 

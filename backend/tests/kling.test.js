@@ -394,7 +394,10 @@ describe('Kling client', () => {
 
   it('honors duration and resolution normalization', () => {
     assert.equal(normalizeDuration(10, 'kling-4.0'), 10);
+    assert.equal(normalizeDuration(7, 'kling-4.0'), 7);
+    assert.equal(normalizeDuration(3, 'kling-4.0'), 3);
     assert.equal(normalizeDuration(7, 'kling-2.6'), 5);
+    assert.equal(normalizeDuration(9, 'kling-2.6'), 10);
     assert.equal(normalizeResolution('360p', 'pro', 'kling-4.0', false), '720p');
     assert.equal(normalizeResolution('720p', 'pro', 'kling-2.6', true), '1080p');
     assert.equal(normalizeResolution('480p', 'pro', 'kling-4.5-preview', false), '480p');

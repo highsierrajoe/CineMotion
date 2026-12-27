@@ -121,7 +121,7 @@ LISTED_CAMERA_MOVES = tuple(
 )
 
 
-def camera_prompt(movement, duration=5):
+def camera_prompt(movement, duration=3):
     move = CAMERA_MOVES.get(movement, CAMERA_MOVES["dolly-forward"])
     return (
         f"{move} {STABILITY} Duration {duration} seconds, 24fps cinematic real-estate look. "
@@ -129,7 +129,7 @@ def camera_prompt(movement, duration=5):
     )
 
 
-def transition_prompt(transition, duration=5, season_pair="summer-autumn", custom="", has_end_frame=False):
+def transition_prompt(transition, duration=3, season_pair="summer-autumn", custom="", has_end_frame=False):
     prompt = TRANSITIONS.get(transition, TRANSITIONS["custom"])
     if transition == "seasons":
         prompt = f"{prompt} {SEASON_PAIRS.get(season_pair, SEASON_PAIRS['summer-autumn'])}"
@@ -140,7 +140,7 @@ def transition_prompt(transition, duration=5, season_pair="summer-autumn", custo
     return f"{prompt} Duration {duration} seconds."
 
 
-def timelapse_prompt(duration=10):
+def timelapse_prompt(duration=3):
     return f"{TIMELAPSE} Duration {duration} seconds."
 
 
@@ -183,7 +183,7 @@ def end_frame_prompt(transition, season_pair="summer-autumn", custom=""):
     return prompt
 
 
-def build_prompt(feature, duration=5, movement="dolly-forward", transition="day-to-night",
+def build_prompt(feature, duration=3, movement="dolly-forward", transition="day-to-night",
                  season_pair="summer-autumn", custom="", has_end_frame=False):
     if feature == "transition":
         return transition_prompt(transition, duration, season_pair, custom, has_end_frame)

@@ -27,5 +27,11 @@ describe('health endpoint', () => {
     assert.ok(body.endFrameProvider === 'gemini' || body.endFrameProvider === 'kling');
     assert.ok(body.endFrameProviderSetting);
     assert.ok(body.geminiImageModel);
+    assert.equal(body.defaultDuration, 3);
+    assert.equal(body.minDuration, 3);
+    assert.ok(body.maxDuration >= 15);
+    assert.equal(body.modelDurations['kling-4.0'].maxDuration, 30);
+    assert.equal(body.modelDurations['kling-4.5-preview'].maxDuration, 45);
+    assert.equal(body.modelDurations['kling-4.0-flash'].maxDuration, 20);
   });
 });
