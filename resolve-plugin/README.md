@@ -33,6 +33,8 @@ KLING_MODEL=kling-4.0
 GEMINI_API_KEY=
 GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1
 END_FRAME_PROVIDER=auto
+# Optional. Resolve launched from the Dock often cannot see Homebrew on PATH.
+FFMPEG_PATH=/opt/homebrew/bin/ffmpeg
 ```
 
 The parser accepts comments, blank lines, optional `export ` prefixes, and quoted values. Variables already set in the process environment are left unchanged.
@@ -57,6 +59,8 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 - Fusion UIManager on Resolve Studio 21.2 does not document a native `ProgressBar` widget. The plugin uses `ui.ProgressBar` only when window creation succeeds, and otherwise draws a Label-based bar so the window still opens.
 - **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bar, and re-enables the controls.
 - **Append generated clip to the active timeline** is checked by default.
+- Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.
+- Before import, the plugin remuxes Kling MP4s to video-only with `ffmpeg` so Resolve does not try to decode Kling's empty or malformed AAC track. If `ffmpeg` is missing, the original file is imported and a warning is written to the Log.
 
 ## Tests
 

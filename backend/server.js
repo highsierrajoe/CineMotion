@@ -14,6 +14,7 @@ const { createKlingClient } = require('./src/providers/kling');
 const { createClaudeClient, PromptModelError } = require('./src/providers/claude');
 const { createGeminiClient } = require('./src/providers/gemini');
 const { createEndFrameService } = require('./src/endFrame');
+const { stripAudioFromBuffer } = require('./src/ffmpeg');
 const {
   catalog,
   buildPromptForRequest,
@@ -395,9 +396,13 @@ app.get('/api/download/:jobId', async (req, res) => {
     const videoResponse = await fetch(job.videoUrl);
     if (!videoResponse.ok) throw new Error('Failed to download generated video');
     const videoBuffer = Buffer.from(await videoResponse.arrayBuffer());
+    const cleaned = await stripAudioFromBuffer(videoBuffer);
+    if (!cleaned.stripped) {
+      console.warn(`CineMotion download kept original audio (${cleaned.reason || 'ffmpeg unavailable'})`);
+    }
     res.setHeader('Content-Type', 'video/mp4');
     res.setHeader('Content-Disposition', `attachment; filename="cinemotion-${job.id}.mp4"`);
-    res.send(videoBuffer);
+    res.send(cleaned.buffer);
   } catch (error) {
     console.error('Error downloading video:', error);
     sendError(res, error);

@@ -2,7 +2,15 @@
 
 const { spawn } = require('child_process');
 const fs = require('fs').promises;
+const fsSync = require('fs');
+const os = require('os');
 const path = require('path');
+
+const FFMPEG_FALLBACKS = [
+  '/opt/homebrew/bin/ffmpeg',
+  '/usr/local/bin/ffmpeg',
+  '/usr/bin/ffmpeg',
+];
 
 class FfmpegError extends Error {
   constructor(message, details = {}) {
@@ -13,8 +21,42 @@ class FfmpegError extends Error {
   }
 }
 
+function isExecutable(filePath) {
+  if (!filePath) return false;
+  try {
+    fsSync.accessSync(filePath, fsSync.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function binaryOnPath(name) {
+  const pathValue = process.env.PATH || '';
+  const extensions = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
+  for (const dir of pathValue.split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of extensions) {
+      const candidate = path.join(dir, `${name}${ext}`);
+      if (isExecutable(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function locateFfmpeg(options = {}) {
+  if (options.ffmpegPath) return options.ffmpegPath;
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  const fromPath = binaryOnPath('ffmpeg');
+  if (fromPath) return fromPath;
+  for (const candidate of FFMPEG_FALLBACKS) {
+    if (isExecutable(candidate)) return candidate;
+  }
+  return null;
+}
+
 function ffmpegBinary(options = {}) {
-  return options.ffmpegPath || process.env.FFMPEG_PATH || 'ffmpeg';
+  return locateFfmpeg(options) || options.ffmpegPath || process.env.FFMPEG_PATH || 'ffmpeg';
 }
 
 function ffprobeBinary(options = {}) {
@@ -136,6 +178,57 @@ async function extractLastFrameFallback(videoPath, destPath, options = {}) {
   await fs.access(destPath);
 }
 
+async function stripAudioTrack(inputPath, outputPath, options = {}) {
+  const bin = locateFfmpeg(options);
+  if (!bin) {
+    return { stripped: false, path: inputPath, reason: 'ffmpeg-missing' };
+  }
+  try {
+    await runCommand(bin, [
+      '-y',
+      '-v', 'error',
+      '-i', inputPath,
+      '-c:v', 'copy',
+      '-an',
+      '-movflags', '+faststart',
+      outputPath,
+    ], options);
+    const stat = await fs.stat(outputPath);
+    if (!stat.size) {
+      await fs.unlink(outputPath).catch(() => {});
+      return { stripped: false, path: inputPath, reason: 'empty-output' };
+    }
+    return { stripped: true, path: outputPath };
+  } catch (error) {
+    await fs.unlink(outputPath).catch(() => {});
+    return {
+      stripped: false,
+      path: inputPath,
+      reason: error.code || error.message || 'ffmpeg-failed',
+    };
+  }
+}
+
+async function stripAudioFromBuffer(buffer, options = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cinemotion-audio-'));
+  const inputPath = path.join(dir, 'raw.mp4');
+  const outputPath = path.join(dir, 'clean.mp4');
+  try {
+    await fs.writeFile(inputPath, buffer);
+    const result = await stripAudioTrack(inputPath, outputPath, options);
+    if (!result.stripped) {
+      return { buffer, stripped: false, reason: result.reason };
+    }
+    const cleaned = await fs.readFile(outputPath);
+    if (!cleaned.length) {
+      return { buffer, stripped: false, reason: 'empty-output' };
+    }
+    return { buffer: cleaned, stripped: true };
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function extractFirstAndLastFrames(videoPath, destDir, options = {}) {
   await assertFfmpegAvailable(options);
   await fs.mkdir(destDir, { recursive: true });
@@ -154,7 +247,10 @@ async function extractFirstAndLastFrames(videoPath, destDir, options = {}) {
 module.exports = {
   FfmpegError,
   ffmpegBinary,
+  locateFfmpeg,
   assertFfmpegAvailable,
   extractFirstAndLastFrames,
   probeLastFrameIndex,
+  stripAudioTrack,
+  stripAudioFromBuffer,
 };
