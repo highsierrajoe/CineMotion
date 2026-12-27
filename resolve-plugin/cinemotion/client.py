@@ -1,4 +1,4 @@
-"""HTTP client for the CineMotion backend, with a Kling fallback."""
+"""HTTP client for the CineMotion backend, with a direct Gemini/Kling fallback."""
 
 from __future__ import annotations
 
@@ -9,6 +9,8 @@ import uuid
 import urllib.error
 import urllib.request
 
+from .end_frame import generate_end_frame
+from .gemini import GeminiClient
 from .kling import KlingClient, interruptible_sleep, raise_if_stopped
 from .prompts import build_prompt, end_frame_prompt
 
@@ -38,9 +40,11 @@ def _encode_multipart(fields, files):
 
 
 class CineMotionClient:
-    def __init__(self, backend_url=None, kling=None):
+    def __init__(self, backend_url=None, kling=None, gemini=None):
         self.backend_url = (backend_url or os.environ.get("CINEMOTION_API_URL") or "").rstrip("/")
         self.kling = kling or KlingClient()
+        self.gemini = gemini or GeminiClient()
+        self.last_end_frame_provider = None
 
     def _backend(self, method, path, fields=None, files=None, json_body=None):
         url = f"{self.backend_url}{path}"
@@ -74,6 +78,7 @@ class CineMotionClient:
         prompt = prompt or build_prompt(
             feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
         )
+        self.last_end_frame_provider = None
         raise_if_stopped(should_stop)
         if self.backend_url:
             return self._generate_via_backend(
@@ -111,9 +116,18 @@ class CineMotionClient:
         job_id = created.get("jobId")
         if not job_id:
             raise RuntimeError(created.get("error") or "Backend did not return a job id")
+        self.last_end_frame_provider = created.get("endFrameProvider")
+        if self.last_end_frame_provider and on_progress:
+            on_progress({
+                "status": "processing",
+                "progress": 12,
+                "endFrameProvider": self.last_end_frame_provider,
+            })
         while True:
             raise_if_stopped(should_stop)
             status = self._backend("GET", f"/api/status/{job_id}")
+            if self.last_end_frame_provider:
+                status["endFrameProvider"] = self.last_end_frame_provider
             if on_progress:
                 on_progress(status)
             if status.get("status") == "completed":
@@ -134,18 +148,32 @@ class CineMotionClient:
         start_b64 = self._file_b64(start_path)
         end_b64 = self._file_b64(end_path) if end_path else None
         if feature == "transition" and workflow == "generated-end-frame" and not end_b64:
-            image_task = self.kling.create_end_frame(start_b64, end_frame_prompt(transition, season_pair, custom_prompt))
-            image_url = self.kling.wait_for_image(image_task, should_stop=should_stop, on_progress=on_progress)
+            generated = generate_end_frame(
+                start_b64,
+                end_frame_prompt(transition, season_pair, custom_prompt),
+                kling=self.kling,
+                gemini=self.gemini,
+                should_stop=should_stop,
+                on_progress=on_progress,
+            )
+            self.last_end_frame_provider = generated.get("provider")
             raise_if_stopped(should_stop)
             tmp = start_path + ".end.jpg"
-            self.kling.download(image_url, tmp)
+            if generated.get("bytes"):
+                with open(tmp, "wb") as handle:
+                    handle.write(generated["bytes"])
+            else:
+                self.kling.download(generated["imageUrl"], tmp)
             end_b64 = self._file_b64(tmp)
         raise_if_stopped(should_stop)
         task_id = self.kling.create_image_to_video(
             start_b64, prompt, duration=duration, resolution=resolution, end_image=end_b64, model=model,
             feature=feature, movement=movement,
         )
-        return self.kling.wait_for_task(task_id, on_progress=on_progress, should_stop=should_stop)
+        result = self.kling.wait_for_task(task_id, on_progress=on_progress, should_stop=should_stop)
+        if self.last_end_frame_provider:
+            result["endFrameProvider"] = self.last_end_frame_provider
+        return result
 
     def download_video(self, video_url, dest_path, should_stop=None):
         raise_if_stopped(should_stop)

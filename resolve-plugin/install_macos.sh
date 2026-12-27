@@ -27,6 +27,10 @@ KLING_IMAGE_MODEL=kling-4.0
 # Set auto or on only if you have a Kling Advanced pack for kling-v3.
 KLING_CAMERA_CONTROL=off
 KLING_CAMERA_CONTROL_MODEL=kling-v3
+GEMINI_API_KEY=
+GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1
+# auto uses Gemini for generated end frames when GEMINI_API_KEY is set, otherwise Kling.
+END_FRAME_PROVIDER=auto
 EOF
   echo "Wrote $ENV_FILE"
 fi
@@ -36,5 +40,6 @@ echo "  $DEST/CineMotion.py"
 echo
 echo "Next:"
 echo "  1. Start the CineMotion backend, or set KLING_API_KEY in ~/.cinemotion.env"
+echo "     Set GEMINI_API_KEY to generate end frames with Nano Banana"
 echo "  2. Open DaVinci Resolve Studio from the Dock or Finder"
 echo "  3. Workspace > Scripts > CineMotion"

@@ -7,11 +7,13 @@ const fs = require('fs').promises;
 const path = require('path');
 require('dotenv').config();
 
-const { loadConfig, normalizeDuration, normalizeResolution, normalizeMode, normalizeModel } = require('./src/config');
-const { prepareImage } = require('./src/image');
+const { loadConfig, normalizeDuration, normalizeResolution, normalizeMode, normalizeModel, resolveEndFrameProvider } = require('./src/config');
+const { prepareImage, prepareImageFromBuffer } = require('./src/image');
 const { createJobStore } = require('./src/jobs');
-const { createKlingClient, KlingError } = require('./src/providers/kling');
+const { createKlingClient } = require('./src/providers/kling');
 const { createClaudeClient, PromptModelError } = require('./src/providers/claude');
+const { createGeminiClient } = require('./src/providers/gemini');
+const { createEndFrameService } = require('./src/endFrame');
 const {
   catalog,
   buildPromptForRequest,
@@ -22,11 +24,13 @@ const {
 const config = loadConfig();
 const jobs = createJobStore();
 const kling = createKlingClient({ config: config.kling });
+const gemini = createGeminiClient({ config: config.gemini });
 const claude = createClaudeClient({
   apiKey: config.anthropicApiKey,
   model: config.promptModel,
   version: config.anthropicVersion,
 });
+const endFrames = createEndFrameService({ config, kling, gemini });
 
 const app = express();
 const upload = multer({ dest: path.join(__dirname, 'uploads') });
@@ -41,6 +45,7 @@ function sendError(res, error) {
     code: error.code,
     model: error.model,
     requestId: error.requestId,
+    provider: error.provider,
   });
 }
 
@@ -102,6 +107,9 @@ app.get('/health', (req, res) => {
     provider: 'kling',
     promptModel: config.promptModel,
     videoModel: config.kling.model,
+    endFrameProvider: resolveEndFrameProvider(config),
+    endFrameProviderSetting: config.endFrameProvider,
+    geminiImageModel: config.gemini.model,
   });
 });
 
@@ -175,16 +183,20 @@ app.post('/api/generate-end-frame', upload.single('image'), async (req, res) => 
     if (!prompt) {
       return res.status(400).json({ error: 'This transition needs a custom end-frame prompt or an uploaded after frame.' });
     }
-    const created = await kling.createEndFrameImage({
-      startImage: image.base64,
+    const generated = await endFrames.generate({
+      startImage: image,
       prompt,
       aspectRatio: req.body.aspectRatio || config.kling.aspectRatio,
+      width: image.width,
+      height: image.height,
     });
-    const finished = await kling.waitForImage(created.taskId);
-    if (finished.status !== 'completed' || !finished.imageUrl) {
-      return res.status(502).json({ error: finished.error || 'End-frame generation failed' });
-    }
-    res.json({ imageUrl: finished.imageUrl, prompt, taskId: created.taskId });
+    res.json({
+      imageUrl: generated.imageUrl,
+      prompt,
+      taskId: generated.taskId,
+      endFrameProvider: generated.provider,
+      model: generated.model,
+    });
   } catch (error) {
     console.error('Error generating end frame:', error);
     sendError(res, error);
@@ -208,36 +220,39 @@ async function handleGenerateVideo(req, res) {
     let endImage = await readUpload(req.files?.endImage?.[0]);
 
     if (!endImage && req.body.endImageUrl) {
-      const fetched = await fetch(req.body.endImageUrl);
-      if (!fetched.ok) throw new Error('Could not download generated end frame');
-      const buffer = Buffer.from(await fetched.arrayBuffer());
-      const tmp = path.join(__dirname, 'uploads', `end-${Date.now()}.jpg`);
-      await fs.writeFile(tmp, buffer);
-      endImage = await prepareImage(tmp);
+      if (String(req.body.endImageUrl).startsWith('data:')) {
+        const comma = String(req.body.endImageUrl).indexOf(',');
+        const buffer = Buffer.from(String(req.body.endImageUrl).slice(comma + 1), 'base64');
+        endImage = await prepareImageFromBuffer(buffer);
+      } else {
+        const fetched = await fetch(req.body.endImageUrl);
+        if (!fetched.ok) throw new Error('Could not download generated end frame');
+        const buffer = Buffer.from(await fetched.arrayBuffer());
+        const tmp = path.join(__dirname, 'uploads', `end-${Date.now()}.jpg`);
+        await fs.writeFile(tmp, buffer);
+        endImage = await prepareImage(tmp);
+      }
     }
 
+    let endFrameProvider = null;
     if (feature === 'transition' && req.body.workflow === 'generated-end-frame' && !endImage) {
       const endPrompt = buildEndFramePrompt({
         transition: req.body.transition,
         seasonPair: req.body.seasonPair,
         customPrompt: req.body.customPrompt,
       });
-      const created = await kling.createEndFrameImage({
-        startImage: startImage.base64,
+      const generated = await endFrames.generate({
+        startImage,
         prompt: endPrompt,
         aspectRatio: settings.aspectRatio,
+        width: startImage.width,
+        height: startImage.height,
       });
-      const finished = await kling.waitForImage(created.taskId);
-      if (finished.status !== 'completed' || !finished.imageUrl) {
-        throw new KlingError(finished.error || 'End-frame generation failed');
-      }
-      const fetched = await fetch(finished.imageUrl);
-      const buffer = Buffer.from(await fetched.arrayBuffer());
-      const tmp = path.join(__dirname, 'uploads', `end-${Date.now()}.jpg`);
-      await fs.writeFile(tmp, buffer);
-      endImage = await prepareImage(tmp);
+      endImage = await prepareImageFromBuffer(generated.buffer);
+      endFrameProvider = generated.provider;
       settings.hasEndFrame = true;
       settings.resolution = normalizeResolution(settings.resolution, settings.mode, settings.model, true);
+      settings.endFrameProvider = generated.provider;
     }
 
     const job = await startVideoJob({
@@ -256,6 +271,7 @@ async function handleGenerateVideo(req, res) {
       settings: job.settings,
       motionMode: job.settings.motionMode,
       cameraPlan: job.settings.cameraPlan,
+      endFrameProvider,
     });
   } catch (error) {
     console.error('Error starting video generation:', error);
@@ -328,7 +344,8 @@ if (require.main === module) {
     console.log(`Health check: http://localhost:${config.port}/health`);
     console.log(`Video provider: Kling (${config.kling.model})`);
     console.log(`Prompt model: ${config.promptModel}`);
+    console.log(`End-frame provider: ${resolveEndFrameProvider(config)} (${config.endFrameProvider})`);
   });
 }
 
-module.exports = { app, jobs, kling, claude, config };
+module.exports = { app, jobs, kling, gemini, claude, endFrames, config };

@@ -30,11 +30,16 @@ KLING_ACCESS_KEY=
 KLING_SECRET_KEY=
 KLING_BASE_URL=https://api-singapore.klingai.com
 KLING_MODEL=kling-4.0
+GEMINI_API_KEY=
+GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1
+END_FRAME_PROVIDER=auto
 ```
 
 The parser accepts comments, blank lines, optional `export ` prefixes, and quoted values. Variables already set in the process environment are left unchanged.
 
-Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`. Otherwise set `KLING_API_KEY` so the plugin can call Kling directly.
+Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`. Otherwise set `KLING_API_KEY` so the plugin can call Kling directly. For generated end frames (`day-to-night`, `virtual-staging`, `pond-fill`, `seasons`, `custom`), set `GEMINI_API_KEY` to edit the still with Nano Banana. `END_FRAME_PROVIDER=auto` uses Gemini whenever `GEMINI_API_KEY` is set, otherwise Kling. `gemini` or `kling` force that provider and report a clear error if its key is missing.
+
+When the plugin talks to the local backend, the generate-video response includes `endFrameProvider` if an end frame was generated, and the Log window records `End frame generated with gemini` or `End frame generated with kling`. Direct mode uses the same provider selection and writes the Gemini-edited still into Kling two-frame generation.
 
 ## Launch
 

@@ -912,7 +912,13 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_generation_controls(items, running=True)
         log("Submitting generation...")
 
+        logged_provider = {"value": None}
+
         def progress(task):
+            provider = (task or {}).get("endFrameProvider")
+            if provider and logged_provider["value"] != provider:
+                logged_provider["value"] = provider
+                state["events"].put(("log", f"End frame generated with {provider}"))
             state["events"].put(("progress", task))
 
         def worker():
@@ -935,6 +941,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 )
                 raise_if_stopped(state["stop"].is_set)
                 video_url = result.get("videoUrl")
+                if result.get("endFrameProvider") and logged_provider["value"] != result.get("endFrameProvider"):
+                    state["events"].put(("log", f"End frame generated with {result.get('endFrameProvider')}"))
                 if not video_url:
                     raise RuntimeError(result.get("error") or "No video URL returned")
                 dest = os.path.join(bridge.output_dir(), request["dest_name"])

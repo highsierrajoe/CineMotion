@@ -8,6 +8,7 @@ AI video tools for High Sierra Media listing and commercial work. CineMotion tur
 - Start + end frame interpolation for seamless transitions
 - 21 real-estate camera moves with geometry-preserving prompts, structured Kling `camera_control` where supported, and prompt fallback otherwise
 - AI transitions: day-to-night, virtual staging, pond fill, seasons, custom before/after
+- Gemini / Nano Banana image editing for generated end frames, with Kling kept for video animation
 - Interior shadow timelapse from a single still
 - Claude Vision prompt enhancement with a configurable model ID
 - DaVinci Resolve Studio plugin for grabbing frames, generating clips, and importing them into a `CineMotion` bin
@@ -21,6 +22,7 @@ cd backend
 npm install
 cp env.example .env
 # add KLING_API_KEY and ANTHROPIC_API_KEY
+# add GEMINI_API_KEY to generate end frames with Nano Banana instead of Kling Image
 npm start
 ```
 
@@ -57,12 +59,17 @@ cd frontend && npm run build
 | `KLING_RESOLUTION` | Model-dependent: `kling-4.5-preview` supports `480p` draft and `1080p`; `kling-4.0-flash` is `720p` only; `kling-4.0` supports `720p`, `1080p`, and `4k`. |
 | `KLING_CAMERA_CONTROL` | Default `off`. Camera moves stay on the selected Flagship model with geometry-lock prompts and a negative prompt. Set `auto` or `on` only with a Kling Advanced pack that can bill `kling-v3`. |
 | `KLING_CAMERA_CONTROL_MODEL` | Default `kling-v3`. Used only when `KLING_CAMERA_CONTROL` is `auto` or `on`. |
-| `KLING_IMAGE_MODEL` | Image model used to generate an end frame from a still. Default `kling-4.0`. |
+| `KLING_IMAGE_MODEL` | Kling image model used to generate an end frame when the end-frame provider is Kling. Default `kling-4.0`. |
+| `GEMINI_API_KEY` | Google Gemini API key for Nano Banana image editing. Used for generated end frames. |
+| `GEMINI_IMAGE_MODEL` | Default `gemini-nano-banana-2.1`. Also accepts `gemini-nano-banana-3`, `gemini-3.1-flash-image`, `gemini-3.1-flash-lite-image`, and legacy `gemini-2.5-flash-image`. |
+| `END_FRAME_PROVIDER` | `auto` (default), `gemini`, or `kling`. `auto` uses Gemini whenever `GEMINI_API_KEY` is set, otherwise Kling. |
 | `ANTHROPIC_API_KEY` | Claude key for prompt enhancement. |
 | `ANTHROPIC_MODEL` | Default `claude-sonnet-5-6`. Change this if Anthropic retires the current ID. |
 | `CINEMOTION_API_URL` | Used by the Resolve plugin, for example `http://localhost:3001`. |
 
-Create a Kling key in the [Kling developer console](https://app.klingai.com/global/dev). Create an Anthropic key at [console.anthropic.com](https://console.anthropic.com/settings/keys).
+Create a Kling key in the [Kling developer console](https://app.klingai.com/global/dev). Create an Anthropic key at [console.anthropic.com](https://console.anthropic.com/settings/keys). Create a Gemini key at [Google AI Studio](https://aistudio.google.com/apikey).
+
+`GET /health` reports `endFrameProvider` as `gemini` or `kling` so you can confirm which end-frame path is active. Generated twilight, virtual staging, pond-fill, seasonal, and custom end frames can run on Gemini image editing, then feed the edited still into Kling two-frame video generation.
 
 ## Camera moves and Kling camera_control
 
@@ -86,7 +93,7 @@ If Kling rejects `camera_control`, the client retries once with prompt + negativ
 
 The plugin uses Resolve's Python Scripting API and UIManager. UIManager requires DaVinci Resolve Studio.
 
-1. Start the CineMotion backend, or export `KLING_API_KEY` if you want the plugin to call Kling directly.
+1. Start the CineMotion backend, or export `KLING_API_KEY` if you want the plugin to call Kling directly. Set `GEMINI_API_KEY` if generated end frames should use Nano Banana.
 2. Install the script:
 
 ```bash
@@ -114,6 +121,9 @@ All-users path, if you prefer:
 # ~/.cinemotion.env
 CINEMOTION_API_URL=http://localhost:3001
 KLING_API_KEY=your-kling-key
+GEMINI_API_KEY=your-gemini-key
+GEMINI_IMAGE_MODEL=gemini-nano-banana-2.1
+END_FRAME_PROVIDER=auto
 ```
 
 4. In Resolve: **Workspace > Scripts > CineMotion**.
@@ -132,6 +142,7 @@ The plugin uses only the Python standard library so it can run inside Resolve's 
 - `GET /api/catalog` — camera moves, transitions, defaults
 - `POST /api/generate-prompt` — Claude Vision prompt; returns an error if the model ID is invalid
 - `POST /api/template-prompt` — local template prompt
+- `POST /api/generate-end-frame` — generate a twilight, staging, pond-fill, seasonal, or custom end frame
 - `POST /api/generate-video` — multipart `image`, optional `endImage`, plus feature settings
 - `GET /api/status/:jobId` — poll Kling task status
 - `GET /api/download/:jobId` — download the finished MP4
