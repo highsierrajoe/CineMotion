@@ -9,6 +9,7 @@ const {
   SEASON_PAIRS,
 } = require('./transitions');
 const { listTimelapses, buildTimelapsePrompt, TIMELAPSE_ID } = require('./timelapse');
+const { TIMELAPSE_MOTIONS } = require('../movingTwilight');
 
 function buildPromptForRequest(body = {}) {
   const feature = body.feature || 'camera';
@@ -40,6 +41,7 @@ function catalog() {
     transitions: listTransitions(),
     seasonPairs: SEASON_PAIRS,
     timelapses: listTimelapses(),
+    timelapseMotions: TIMELAPSE_MOTIONS,
   };
 }
 
@@ -75,6 +77,7 @@ module.exports = {
   listTimelapses,
   buildTimelapsePrompt,
   TIMELAPSE_ID,
+  TIMELAPSE_MOTIONS,
   buildPromptForRequest,
   catalog,
   claudeInstruction,

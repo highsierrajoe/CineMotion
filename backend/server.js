@@ -20,6 +20,12 @@ const {
   buildEndFramePrompt,
   claudeInstruction,
 } = require('./src/prompts');
+const {
+  createMovingTwilightOrchestrator,
+  normalizeTimelapseMotion,
+  requestedTimelapseMotion,
+  isMovingTwilightRequest,
+} = require('./src/movingTwilight');
 
 const config = loadConfig();
 const jobs = createJobStore();
@@ -31,6 +37,12 @@ const claude = createClaudeClient({
   version: config.anthropicVersion,
 });
 const endFrames = createEndFrameService({ config, kling, gemini });
+const movingTwilight = createMovingTwilightOrchestrator({
+  jobs,
+  kling,
+  endFrames,
+  workRoot: path.join(__dirname, 'uploads', 'twilight'),
+});
 
 const app = express();
 const upload = multer({ dest: path.join(__dirname, 'uploads') });
@@ -209,9 +221,17 @@ async function handleGenerateVideo(req, res) {
     if (!startFile) return res.status(400).json({ error: 'No image file uploaded' });
 
     const feature = req.body.feature || 'camera';
+    const rawMotion = requestedTimelapseMotion(req.body);
+    const timelapseMotion = normalizeTimelapseMotion(rawMotion);
+    if (rawMotion != null && String(rawMotion).trim() !== '' && timelapseMotion == null) {
+      return res.status(400).json({
+        error: 'timelapseMotion must be none, dolly-forward, or orbit-counter.',
+      });
+    }
+    const hasUploadedEndImage = Boolean(req.files?.endImage?.[0] || req.body.endImageUrl);
     const settings = generationSettings({
       ...req.body,
-      hasEndFrame: Boolean(req.files?.endImage?.[0] || req.body.endImageUrl),
+      hasEndFrame: hasUploadedEndImage,
     });
     const prompt = (req.body.prompt && String(req.body.prompt).trim())
       || buildPromptForRequest({ ...req.body, duration: settings.duration, hasEndFrame: settings.hasEndFrame });
@@ -232,6 +252,33 @@ async function handleGenerateVideo(req, res) {
         await fs.writeFile(tmp, buffer);
         endImage = await prepareImage(tmp);
       }
+    }
+
+    const transition = req.body.transition || req.body.movement;
+    if (isMovingTwilightRequest({
+      feature,
+      transition,
+      timelapseMotion,
+      hasEndImage: Boolean(endImage),
+    })) {
+      const job = movingTwilight.start({
+        startImage,
+        prompt,
+        customPrompt: req.body.customPrompt,
+        timelapseMotion,
+        settings,
+      });
+      return res.json({
+        jobId: job.id,
+        status: job.status,
+        message: 'Moving twilight timelapse started',
+        settings: job.settings,
+        pipeline: job.pipeline,
+        stage: job.stage,
+        stageLabel: job.stageLabel,
+        progress: job.progress,
+        timelapseMotion,
+      });
     }
 
     let endFrameProvider = null;
@@ -291,6 +338,24 @@ app.get('/api/status/:jobId', async (req, res) => {
   try {
     const job = jobs.get(req.params.jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
+    if (job.pipeline === 'moving-twilight') {
+      return res.json({
+        jobId: job.id,
+        status: job.status,
+        videoUrl: job.videoUrl,
+        error: job.error,
+        progress: job.progress,
+        stage: job.stage,
+        stageLabel: job.stageLabel,
+        pipeline: job.pipeline,
+        timelapseMotion: job.timelapseMotion,
+        endFrameProvider: job.endFrameProvider || null,
+        code: job.errorCode || undefined,
+        model: job.errorModel || job.settings?.model,
+        provider: job.errorProvider || undefined,
+        requestId: job.errorRequestId || undefined,
+      });
+    }
     const task = await kling.getTask(job.id, job.settings?.model);
     jobs.update(job.id, {
       status: task.status,
@@ -309,6 +374,18 @@ app.get('/api/status/:jobId', async (req, res) => {
     console.error('Error checking status:', error);
     sendError(res, error);
   }
+});
+
+app.post('/api/cancel/:jobId', (req, res) => {
+  const job = jobs.cancel(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
+  res.json({
+    jobId: job.id,
+    status: job.status,
+    cancelled: true,
+    stageLabel: job.stageLabel || 'Stopped',
+    error: job.error,
+  });
 });
 
 app.get('/api/download/:jobId', async (req, res) => {
@@ -348,4 +425,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, jobs, kling, gemini, claude, endFrames, config };
+module.exports = { app, jobs, kling, gemini, claude, endFrames, movingTwilight, config };

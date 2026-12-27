@@ -15,7 +15,14 @@ import traceback
 
 from .client import CineMotionClient
 from .kling import GenerationCancelled, raise_if_stopped
-from .prompts import LISTED_CAMERA_MOVES, TRANSITIONS, SEASON_PAIRS
+from .prompts import (
+    DEFAULT_TIMELAPSE_MOTION_LABEL,
+    LISTED_CAMERA_MOVES,
+    SEASON_PAIRS,
+    TIMELAPSE_MOTION_LABELS,
+    TRANSITIONS,
+    normalize_timelapse_motion,
+)
 from .resolve_bridge import ResolveBridge, ResolveBridgeError
 
 APPEND_TO_TIMELINE_DEFAULT = True
@@ -29,6 +36,7 @@ GENERATION_CONTROL_IDS = (
     "Feature",
     "Move",
     "Transition",
+    "TimelapseMotion",
     "Season",
     "Source",
     "Workflow",
@@ -481,8 +489,9 @@ def estimate_display_progress(task, started_at, last_percent=0, now=None):
     reported = _parse_progress_value((task or {}).get("progress") if task else None)
     if reported is not None and reported >= 100:
         return 100
-    if reported is not None and reported not in PLACEHOLDER_PROGRESS_VALUES:
-        value = max(timed, reported)
+    pipeline_progress = bool((task or {}).get("stageLabel") or (task or {}).get("stage") or (task or {}).get("pipeline"))
+    if reported is not None and (pipeline_progress or reported not in PLACEHOLDER_PROGRESS_VALUES):
+        value = max(timed, reported) if not pipeline_progress else reported
     else:
         value = timed
     return max(clamp_progress(last_percent), min(99, int(value)))
@@ -579,6 +588,10 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL):
                 ui.Label({"Text": "Transition", "Weight": 0.3}),
                 ui.ComboBox({"ID": "Transition", "Weight": 0.7}),
             ]),
+            ui.HGroup({"ID": "TimelapseMotionRow", "Weight": 0}, [
+                ui.Label({"ID": "TimelapseMotionLabel", "Text": "Camera Motion", "Weight": 0.3}),
+                ui.ComboBox({"ID": "TimelapseMotion", "Weight": 0.7}),
+            ]),
             ui.HGroup({"Weight": 0}, [
                 ui.Label({"Text": "Season pair", "Weight": 0.3}),
                 ui.ComboBox({"ID": "Season", "Weight": 0.7}),
@@ -622,7 +635,7 @@ def create_main_window(dispatcher, ui):
     for kind in progress_widget_candidates(ui):
         try:
             window = dispatcher.AddWindow(
-                {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 760]},
+                {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 800]},
                 build_main_layout(ui, kind),
             )
             return window, kind
@@ -692,6 +705,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     items["Feature"].AddItems(["camera", "transition", "timelapse"])
     items["Move"].AddItems(camera_ids)
     items["Transition"].AddItems(transition_ids)
+    items["TimelapseMotion"].AddItems(list(TIMELAPSE_MOTION_LABELS))
+    items["TimelapseMotion"].CurrentText = DEFAULT_TIMELAPSE_MOTION_LABEL
     items["Season"].AddItems(season_ids)
     items["Source"].AddItems(["playhead", "in-out", "selected-clips", "media-pool"])
     items["Workflow"].AddItems(["single-frame", "generated-end-frame", "two-frame"])
@@ -715,8 +730,18 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "stage": "Idle",
         "started_at": None,
         "last_task": None,
+        "client": None,
     }
     reset_progress(items, progress_kind, stage="Idle")
+
+    def sync_timelapse_motion_controls():
+        feature = items["Feature"].CurrentText
+        transition = items["Transition"].CurrentText
+        enabled = (not state["running"]) and feature == "transition" and transition == "day-to-night"
+        set_widget_enabled(_item(items, "TimelapseMotion"), enabled)
+        set_widget_enabled(_item(items, "TimelapseMotionLabel"), enabled)
+
+    sync_timelapse_motion_controls()
 
     def log(message):
         append_log_line(items["Log"], message)
@@ -770,6 +795,9 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             "transition": transition,
             "season_pair": items["Season"].CurrentText,
             "workflow": workflow,
+            "timelapse_motion": normalize_timelapse_motion(
+                items["TimelapseMotion"].CurrentText or DEFAULT_TIMELAPSE_MOTION_LABEL
+            ) or "dolly-forward",
             "append": bool(items["Append"].Checked),
             "dest_name": f"{feature}-{move or transition}.mp4",
         }
@@ -797,6 +825,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         state["started_at"] = None
         state["last_task"] = None
         set_generation_controls(items, running=False)
+        sync_timelapse_motion_controls()
 
     def drain_events():
         finished = False
@@ -810,7 +839,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 log(payload)
             elif kind == "progress":
                 task = payload or {}
-                status = str(task.get("status") or "processing")
+                status = str(task.get("stageLabel") or task.get("status") or "processing")
                 refresh_progress(task=task, stage=status)
             elif kind == "done":
                 log(payload)
@@ -910,6 +939,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         reset_progress(items, progress_kind, stage="Submitting")
         refresh_progress(stage="Submitting", percent=4)
         set_generation_controls(items, running=True)
+        sync_timelapse_motion_controls()
         log("Submitting generation...")
 
         logged_provider = {"value": None}
@@ -924,6 +954,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         def worker():
             try:
                 client = CineMotionClient()
+                state["client"] = client
                 result = client.generate(
                     start_path=request["start_path"],
                     end_path=request["end_path"],
@@ -936,6 +967,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     transition=request["transition"],
                     season_pair=request["season_pair"],
                     workflow=request["workflow"],
+                    timelapse_motion=request["timelapse_motion"] if request["feature"] == "transition" else None,
                     on_progress=progress,
                     should_stop=state["stop"].is_set,
                 )
@@ -970,6 +1002,13 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if not state["running"]:
             return
         state["stop"].set()
+        client = state.get("client")
+        cancel = getattr(client, "cancel_active_job", None) if client is not None else None
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                pass
         log("Stopping generation...")
 
     def on_timeout(_event=None):
@@ -995,12 +1034,21 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         except Exception:
             pass
 
+    def on_feature_or_transition(_event=None):
+        if not state["running"]:
+            sync_timelapse_motion_controls()
+
     window.On.CineMotionWin.Close = close
     window.On.Grab.Clicked = grab
     window.On.Generate.Clicked = generate
     window.On.Stop.Clicked = stop
     window.On.Pump.Clicked = pump
     window.On.Close.Clicked = close
+    try:
+        window.On.Feature.CurrentIndexChanged = on_feature_or_transition
+        window.On.Transition.CurrentIndexChanged = on_feature_or_transition
+    except Exception:
+        pass
     window.Show()
     dispatcher.RunLoop()
     window.Hide()

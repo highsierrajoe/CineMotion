@@ -111,6 +111,12 @@ describe('prompt builders', () => {
     assert.match(seasons, /winter to spring/i);
     const end = buildEndFramePrompt({ transition: 'virtual-staging' });
     assert.match(end, /staged/i);
+    const twilight = buildEndFramePrompt({
+      transition: 'day-to-night',
+      customPrompt: 'Keep the oak tree unchanged.',
+    });
+    assert.match(twilight, /twilight/i);
+    assert.match(twilight, /oak tree unchanged/i);
     assert.equal(listTransitions().length, 5);
   });
 

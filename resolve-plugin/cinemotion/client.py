@@ -12,7 +12,13 @@ import urllib.request
 from .end_frame import generate_end_frame
 from .gemini import GeminiClient
 from .kling import KlingClient, interruptible_sleep, raise_if_stopped
-from .prompts import build_prompt, end_frame_prompt
+from .prompts import (
+    MOVING_TWILIGHT_BACKEND_REQUIRED,
+    build_prompt,
+    end_frame_prompt,
+    is_moving_twilight,
+    normalize_timelapse_motion,
+)
 
 
 def _encode_multipart(fields, files):
@@ -45,6 +51,7 @@ class CineMotionClient:
         self.kling = kling or KlingClient()
         self.gemini = gemini or GeminiClient()
         self.last_end_frame_provider = None
+        self.last_job_id = None
 
     def _backend(self, method, path, fields=None, files=None, json_body=None):
         url = f"{self.backend_url}{path}"
@@ -74,27 +81,42 @@ class CineMotionClient:
     def generate(self, start_path, feature="camera", duration=5, resolution="1080p", mode="pro",
                  model=None, movement="dolly-forward", transition="day-to-night",
                  season_pair="summer-autumn", workflow="single-frame", end_path=None,
-                 custom_prompt="", prompt=None, on_progress=None, should_stop=None):
+                 custom_prompt="", prompt=None, on_progress=None, should_stop=None,
+                 timelapse_motion=None):
         prompt = prompt or build_prompt(
             feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
         )
         self.last_end_frame_provider = None
+        self.last_job_id = None
         raise_if_stopped(should_stop)
+        motion = normalize_timelapse_motion(timelapse_motion) if timelapse_motion not in (None, "") else None
+        if timelapse_motion not in (None, "") and motion is None:
+            raise RuntimeError("Camera Motion must be Dolly Forward, Orbit Left, or Static (No Motion).")
         if self.backend_url:
             return self._generate_via_backend(
                 start_path, end_path, feature, duration, resolution, mode, model,
                 movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
-                should_stop,
+                should_stop, motion,
             )
+        if is_moving_twilight(feature, transition, motion or "none", bool(end_path)):
+            raise RuntimeError(MOVING_TWILIGHT_BACKEND_REQUIRED)
         return self._generate_via_kling(
             start_path, end_path, feature, duration, resolution, model,
             movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
             should_stop,
         )
 
+    def cancel_active_job(self):
+        if not self.backend_url or not self.last_job_id:
+            return None
+        try:
+            return self._backend("POST", f"/api/cancel/{self.last_job_id}")
+        except Exception:
+            return None
+
     def _generate_via_backend(self, start_path, end_path, feature, duration, resolution, mode, model,
                               movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
-                              should_stop=None):
+                              should_stop=None, timelapse_motion=None):
         fields = {
             "prompt": prompt,
             "feature": feature,
@@ -108,6 +130,8 @@ class CineMotionClient:
             "workflow": workflow,
             "customPrompt": custom_prompt,
         }
+        if feature == "transition" and transition == "day-to-night":
+            fields["timelapseMotion"] = timelapse_motion or "none"
         files = {"image": start_path}
         if end_path:
             files["endImage"] = end_path
@@ -116,18 +140,26 @@ class CineMotionClient:
         job_id = created.get("jobId")
         if not job_id:
             raise RuntimeError(created.get("error") or "Backend did not return a job id")
+        self.last_job_id = job_id
         self.last_end_frame_provider = created.get("endFrameProvider")
-        if self.last_end_frame_provider and on_progress:
+        if on_progress:
             on_progress({
-                "status": "processing",
-                "progress": 12,
+                "status": created.get("status") or "processing",
+                "progress": created.get("progress") or 12,
+                "stage": created.get("stage"),
+                "stageLabel": created.get("stageLabel"),
                 "endFrameProvider": self.last_end_frame_provider,
+                "jobId": job_id,
             })
         while True:
-            raise_if_stopped(should_stop)
+            if callable(should_stop) and should_stop():
+                self.cancel_active_job()
+                raise_if_stopped(should_stop)
             status = self._backend("GET", f"/api/status/{job_id}")
-            if self.last_end_frame_provider:
+            if self.last_end_frame_provider and not status.get("endFrameProvider"):
                 status["endFrameProvider"] = self.last_end_frame_provider
+            if status.get("endFrameProvider"):
+                self.last_end_frame_provider = status.get("endFrameProvider")
             if on_progress:
                 on_progress(status)
             if status.get("status") == "completed":
