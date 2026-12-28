@@ -3,7 +3,12 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { listCameraMoves, buildCameraPrompt } = require('../src/prompts/cameraMoves');
-const { buildTransitionPrompt, buildEndFramePrompt, listTransitions } = require('../src/prompts/transitions');
+const {
+  buildTransitionPrompt,
+  buildMovingTransitionPrompt,
+  buildEndFramePrompt,
+  listTransitions,
+} = require('../src/prompts/transitions');
 const { buildTimelapsePrompt } = require('../src/prompts/timelapse');
 const { createClaudeClient, PromptModelError } = require('../src/providers/claude');
 const { planCameraRequest, getMoveControl } = require('../src/cameraControl');
@@ -135,6 +140,33 @@ describe('prompt builders', () => {
       customPrompt: 'Favor a crisp winter sky.',
     });
     assert.match(weatherVideo, /crisp winter sky/i);
+  });
+
+  it('builds a moving-camera transition prompt without locked-camera language', () => {
+    const dolly = buildMovingTransitionPrompt({
+      transition: 'day-to-night',
+      timelapseMotion: 'dolly-forward',
+      duration: 5,
+      customPrompt: 'Keep the porch lights warm.',
+    });
+    assert.match(dolly, /dolly push-in/i);
+    assert.match(dolly, /day-to-night|twilight|sunset/i);
+    assert.match(dolly, /Begin exactly on the provided start frame and smoothly glide the camera continuously all the way to the provided end frame across the full duration, with no sudden jump or snap at the end/);
+    assert.match(dolly, /porch lights warm/i);
+    assert.doesNotMatch(dolly, /Keep camera position, framing/);
+    assert.doesNotMatch(dolly, /locked/i);
+    assert.doesNotMatch(dolly, /no camera drift/i);
+
+    const orbit = buildMovingTransitionPrompt({
+      transition: 'virtual-staging',
+      timelapseMotion: 'orbit-counter',
+      duration: 6,
+    });
+    assert.match(orbit, /orbit|counter-clockwise/i);
+    assert.match(orbit, /staging/i);
+    assert.doesNotMatch(orbit, /Keep camera position, framing/);
+    assert.doesNotMatch(orbit, /locked/i);
+    assert.doesNotMatch(orbit, /no camera drift/i);
   });
 
   it('builds a locked-camera interior shadow timelapse prompt', () => {

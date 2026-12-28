@@ -5,6 +5,7 @@ const { NEGATIVE_PROMPT, withNegativeCues, listMoveMotionModes } = require('../c
 const {
   listTransitions,
   buildTransitionPrompt,
+  buildMovingTransitionPrompt,
   buildEndFramePrompt,
   SEASON_PAIRS,
 } = require('./transitions');
@@ -74,6 +75,7 @@ module.exports = {
   getCameraMove,
   listTransitions,
   buildTransitionPrompt,
+  buildMovingTransitionPrompt,
   buildEndFramePrompt,
   SEASON_PAIRS,
   listTimelapses,

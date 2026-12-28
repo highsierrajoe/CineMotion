@@ -42,6 +42,13 @@ IMAGE_STAGES = (
     "Ready for review",
     "Done",
 )
+MOVING_EFFECT_STAGE_LABELS = {
+    1: "Stage 1/4 · Camera Move Video (Kling)",
+    2: "Stage 2/4 · Extracting First & Last Frames",
+    3: "Stage 3/4 · AI End Frame (Nano Banana)",
+    4: "Stage 4/4 · Final AI Effect Video (Kling)",
+}
+NANO_BANANA_PROGRESS_LABEL = "Image Generation (Nano Banana)"
 VIDEO_STAGES = (
     "Submitted",
     "Rendering",
@@ -119,18 +126,72 @@ def thumbnail_html(path, width=160):
     return preview_html(path, width=width)
 
 
+def _stage_number(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number in MOVING_EFFECT_STAGE_LABELS else None
+
+
+def moving_effect_stage_label(stage):
+    number = _stage_number(stage)
+    return MOVING_EFFECT_STAGE_LABELS.get(number)
+
+
+def image_progress_heading(stage, moving=False):
+    """Progress-bar title. Nano Banana is named only while that step is running."""
+    text = str(stage or "").strip()
+    if moving:
+        if text in MOVING_EFFECT_STAGE_LABELS.values():
+            return text
+        mapped = moving_effect_stage_label(stage)
+        if mapped:
+            return mapped
+        if text in {"Ready for review", "Done"}:
+            return MOVING_EFFECT_STAGE_LABELS[3] if text == "Ready for review" else MOVING_EFFECT_STAGE_LABELS[4]
+        if text in {"Idle", ""}:
+            return MOVING_EFFECT_STAGE_LABELS[1]
+        if "nano banana" in text.lower() or text == "Generating AI end frame":
+            return MOVING_EFFECT_STAGE_LABELS[3]
+        return text or MOVING_EFFECT_STAGE_LABELS[1]
+    if text in {"Generating AI end frame", "Ready for review", "Done", "Idle", "Grabbing frames", ""}:
+        return NANO_BANANA_PROGRESS_LABEL
+    if "nano banana" in text.lower():
+        return NANO_BANANA_PROGRESS_LABEL
+    return NANO_BANANA_PROGRESS_LABEL
+
+
 def image_stage_for_status(task, moving=False):
     status = str((task or {}).get("status") or "").strip().lower()
     stage = (task or {}).get("stage")
     label = str((task or {}).get("stageLabel") or "").lower()
+    stage_number = _stage_number(stage)
     if status == "awaiting_preview" or "ready for review" in label:
         return "Ready for review"
     if status in {"completed", "succeed", "succeeded"} and not (task or {}).get("videoUrl"):
         return "Done"
     if "grab" in label:
         return "Grabbing frames"
-    if moving and (stage == 1 or "camera move" in label or "daytime" in label):
-        return "Base camera move"
+    if moving:
+        if stage_number:
+            return MOVING_EFFECT_STAGE_LABELS[stage_number]
+        if "stage 1/4" in label or "camera move" in label or "daytime" in label:
+            return MOVING_EFFECT_STAGE_LABELS[1]
+        if "stage 2/4" in label or "extract" in label:
+            return MOVING_EFFECT_STAGE_LABELS[2]
+        if "stage 4/4" in label or "final ai effect" in label or "rendering" in label:
+            return MOVING_EFFECT_STAGE_LABELS[4]
+        if (
+            "stage 3/4" in label
+            or "end frame" in label
+            or "twilight" in label
+            or "nano banana" in label
+            or "editing" in status
+            or (task or {}).get("endFrameProvider")
+        ):
+            return MOVING_EFFECT_STAGE_LABELS[3]
+        return MOVING_EFFECT_STAGE_LABELS[1]
     if stage in {2, 3} or "end frame" in label or "twilight" in label or "editing" in status:
         return "Generating AI end frame"
     if (task or {}).get("endFrameProvider"):
@@ -158,6 +219,10 @@ def image_progress_for_stage(stage):
         "Ready for review": 100,
         "Done": 100,
         "Idle": 0,
+        MOVING_EFFECT_STAGE_LABELS[1]: 20,
+        MOVING_EFFECT_STAGE_LABELS[2]: 42,
+        MOVING_EFFECT_STAGE_LABELS[3]: 54,
+        MOVING_EFFECT_STAGE_LABELS[4]: 70,
     }
     return mapping.get(stage, 8)
 

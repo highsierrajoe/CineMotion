@@ -15,7 +15,10 @@ from cinemotion.workflow import (
     camera_motion_enabled,
     custom_prompt_required,
     image_progress_for_stage,
+    image_progress_heading,
     image_stage_for_status,
+    MOVING_EFFECT_STAGE_LABELS,
+    NANO_BANANA_PROGRESS_LABEL,
     plan_generation,
     preview_html,
     season_enabled,
@@ -105,13 +108,32 @@ class WorkflowStateTests(unittest.TestCase):
     def test_image_and_video_stage_mapping(self):
         self.assertEqual(
             image_stage_for_status({"stage": 1, "stageLabel": "Generating daytime camera move"}, moving=True),
-            "Base camera move",
+            MOVING_EFFECT_STAGE_LABELS[1],
         )
+        self.assertEqual(
+            image_stage_for_status({"stage": 2, "stageLabel": "Extracting start & end frames"}, moving=True),
+            MOVING_EFFECT_STAGE_LABELS[2],
+        )
+        self.assertEqual(
+            image_stage_for_status({"stage": 3, "stageLabel": "Converting end frame to twilight"}, moving=True),
+            MOVING_EFFECT_STAGE_LABELS[3],
+        )
+        self.assertEqual(
+            image_stage_for_status({"stage": 4, "stageLabel": "Rendering moving twilight timelapse"}, moving=True),
+            MOVING_EFFECT_STAGE_LABELS[4],
+        )
+        self.assertEqual(image_progress_heading(MOVING_EFFECT_STAGE_LABELS[1], moving=True), MOVING_EFFECT_STAGE_LABELS[1])
+        self.assertEqual(image_progress_heading(MOVING_EFFECT_STAGE_LABELS[2], moving=True), MOVING_EFFECT_STAGE_LABELS[2])
+        self.assertEqual(image_progress_heading(MOVING_EFFECT_STAGE_LABELS[3], moving=True), MOVING_EFFECT_STAGE_LABELS[3])
+        self.assertIn("Nano Banana", image_progress_heading(MOVING_EFFECT_STAGE_LABELS[3], moving=True))
+        self.assertNotIn("Nano Banana", image_progress_heading(MOVING_EFFECT_STAGE_LABELS[1], moving=True))
+        self.assertEqual(image_progress_heading("Generating AI end frame", moving=False), NANO_BANANA_PROGRESS_LABEL)
         self.assertEqual(
             image_stage_for_status({"status": "awaiting_preview", "stageLabel": "Ready for review"}),
             "Ready for review",
         )
         self.assertEqual(image_progress_for_stage("Ready for review"), 100)
+        self.assertEqual(image_progress_for_stage(MOVING_EFFECT_STAGE_LABELS[1]), 20)
         self.assertEqual(video_stage_for_status({"status": "downloading"}), "Downloading")
         self.assertEqual(
             video_stage_for_status({"stageLabel": "Remuxing & Importing to Resolve"}),
