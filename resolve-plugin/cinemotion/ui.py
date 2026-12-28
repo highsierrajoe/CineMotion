@@ -467,7 +467,7 @@ QLabel:disabled { color: #666666; }
 """
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
 IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
-VIDEO_SOURCE_PLACEHOLDER = "Mark I / O in the Source Viewer (or Timeline) and click Refresh."
+VIDEO_SOURCE_PLACEHOLDER = "Mark I / O on a video clip in the Source Viewer (or Timeline) and click Refresh."
 IMAGE_FILE_FILTER = "Images (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic)"
 STILL_FILE_TYPES = (
     ("JPEG", "*.jpg *.jpeg"),
@@ -1050,6 +1050,22 @@ def still_source_mode(tab=None, workflow=None):
     if tab == TAB_EFFECTS:
         return normalize_effect_workflow(workflow) != WORKFLOW_VIDEO_EFFECT
     return True
+
+
+def source_matches_effect_workflow(source, workflow):
+    """True when the loaded source type matches the AI Effects workflow."""
+    if not source:
+        return False
+    video_mode = normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT
+    still = source_is_still(source)
+    return (not still) if video_mode else still
+
+
+def source_needs_workflow_refresh(source, workflow):
+    """Refresh when switching workflows leaves a still/video source of the wrong type."""
+    if not source:
+        return True
+    return not source_matches_effect_workflow(source, workflow)
 
 
 THUMB_STACK_SINGLE = 0
@@ -2582,11 +2598,21 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     bind_tab_handler()
     try:
         window.On.EffectPreset.CurrentIndexChanged = lambda _e=None: sync_effect_controls()
-        window.On.EffectsWorkflow.CurrentIndexChanged = lambda _e=None: (
-            update_source_placeholders(),
-            sync_effect_controls(),
-            refresh_source(),
-        )
+        def on_effects_workflow_changed(_event=None):
+            update_source_placeholders()
+            sync_effect_controls()
+            workflow = current_effect_workflow()
+            if source_needs_workflow_refresh(state.get("source"), workflow):
+                refresh_source()
+            source = state.get("source")
+            if source and not source_matches_effect_workflow(source, workflow):
+                state["source"] = None
+                state["before"] = None
+                state["after"] = None
+                update_source_placeholders()
+                update_thumbs()
+
+        window.On.EffectsWorkflow.CurrentIndexChanged = on_effects_workflow_changed
         window.On.Model.CurrentIndexChanged = on_model_changed
         for duration_id in ("Duration", "EffectsDuration", "BatchDuration"):
             duration_on = getattr(window.On, duration_id, None)

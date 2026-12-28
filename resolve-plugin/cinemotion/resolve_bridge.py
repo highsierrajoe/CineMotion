@@ -225,11 +225,55 @@ class ResolveBridge:
                 return clip
         return None
 
-    def first_selected_video(self):
+    def first_selected_video(self, require_marks=False):
         for clip in self.selected_media_clips():
-            if not is_still_clip(clip):
-                return clip
+            if is_still_clip(clip):
+                continue
+            if require_marks and not video_mark_range(_call(clip, "GetMarkInOut") or {}):
+                continue
+            return clip
         return None
+
+    def _marked_video_clips_in_folder(self, folder):
+        marked = []
+        for clip in _call(folder, "GetClipList") or []:
+            if clip is None or is_still_clip(clip):
+                continue
+            if not is_video_clip(clip):
+                continue
+            if video_mark_range(_call(clip, "GetMarkInOut") or {}):
+                marked.append(clip)
+        return marked
+
+    def _prefer_named_clip(self, clips, preferred_name=None):
+        if not clips:
+            return None
+        wanted = str(preferred_name or "").strip()
+        if wanted:
+            for clip in clips:
+                name = str(_call(clip, "GetName") or "").strip()
+                if name == wanted:
+                    return clip
+        return clips[0]
+
+    def find_marked_video_clip(self, preferred_name=None):
+        """Return a Media Pool video clip that already has Source Viewer I/O marks."""
+        current = self.current_folder()
+        found = self._marked_video_clips_in_folder(current)
+        if not found:
+            root = _call(self.media_pool, "GetRootFolder")
+            seen = {id(current)} if current is not None else set()
+
+            def walk(folder):
+                if folder is None or id(folder) in seen:
+                    return
+                seen.add(id(folder))
+                found.extend(self._marked_video_clips_in_folder(folder))
+                for child in (_call(folder, "GetSubFolderList") or []):
+                    walk(child)
+
+            walk(root)
+        return self._prefer_named_clip(found, preferred_name)
 
     def current_folder(self):
         return _call(self.media_pool, "GetCurrentFolder")
@@ -498,7 +542,7 @@ class ResolveBridge:
         )
 
     def detect_video_source(self):
-        video = self.first_selected_video()
+        video = self.first_selected_video(require_marks=True)
         if video is not None:
             marked = self.media_pool_source(video, require_marks=True)
             if marked:
@@ -507,16 +551,22 @@ class ResolveBridge:
         marks_source = self.timeline_marks_source(timeline)
         if marks_source:
             return marks_source
+        marked_clip = self.find_marked_video_clip()
+        if marked_clip is not None:
+            marked = self.media_pool_source(marked_clip, require_marks=True)
+            if marked:
+                return marked
+        selected_video = self.first_selected_video()
+        if selected_video is not None:
+            source = self.media_pool_source(selected_video)
+            if source and not source.get("still"):
+                return source
         if timeline:
             source = self.timeline_clip_source(timeline, self.timeline_item_for_source(timeline))
-            if source:
-                return source
-        if video is not None:
-            source = self.media_pool_source(video)
-            if source:
+            if source and not source.get("still"):
                 return source
         raise ResolveBridgeError(
-            "Mark I / O in the Source Viewer (or Timeline) and click Refresh."
+            "Mark I / O on a video clip in the Source Viewer (or Timeline) and click Refresh."
         )
 
     def detect_source(self, prefer_video=False, prefer_still=False):
