@@ -45,6 +45,22 @@ const TRANSITIONS = [
     endFramePrompt: `Same property and camera angle in the target season. Update foliage, lawn, sky, and seasonal light only. Keep the house architecture identical.`,
   },
   {
+    id: 'interior-shadow',
+    name: 'Interior Shadow / Sunbeam Timelapse',
+    description: 'Warm afternoon sunlight and architectural shadows shift across the room',
+    needsEndFrame: false,
+    prompt: `Photorealistic interior sunbeam timelapse of this home. Warm afternoon sunlight and architectural shadows slowly travel across floors, walls, furniture, and millwork. Light intensity and color temperature shift gently as the sun moves. Room geometry, furniture, decor, artwork, and architecture remain completely stable and locked. No camera move, no warping, no morphing, no flickering objects. ${GEOMETRY}`,
+    endFramePrompt: `Same camera angle, room, furniture, and geometry as the reference photo. Shift the lighting to later afternoon: realistic warm sunlight and architectural shadows have moved across the floors, walls, and furniture. Keep every object, millwork line, and camera position locked. Do not add, remove, or restyle furniture.`,
+  },
+  {
+    id: 'weather-sky',
+    name: 'Weather / Sky Shift',
+    description: 'Golden-hour, clear-sky, or crisp weather shift with identical structure',
+    needsEndFrame: false,
+    prompt: `Photorealistic weather and sky transition of this property. The sky and atmosphere shift toward dramatic golden hour, a clear blue sky, or crisp weather while the house, landscaping, and hardscape stay identical. Clouds, sunlight, and reflections change naturally. Architecture remains locked. ${GEOMETRY}`,
+    endFramePrompt: `Same camera angle and property structure as the reference photo. Shift the sky and weather to dramatic golden hour, a clear blue sky, or crisp weather. Keep the house, landscaping, hardscape, and composition identical. Change only sky, atmosphere, sunlight, and natural reflections.`,
+  },
+  {
     id: 'custom',
     name: 'Custom Before / After',
     description: 'Interpolate between a provided before frame and after frame',
@@ -80,6 +96,8 @@ function buildTransitionPrompt({
   }
   if (item.id === 'custom' && customPrompt) {
     prompt = `${customPrompt.trim()} ${GEOMETRY}`;
+  } else if (item.id !== 'custom' && customPrompt) {
+    prompt = `${prompt} ${String(customPrompt).trim()}`;
   }
   if (hasEndFrame) {
     prompt = `${prompt} Begin exactly on the provided start frame and finish exactly on the provided end frame.`;

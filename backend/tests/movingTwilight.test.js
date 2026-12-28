@@ -197,6 +197,7 @@ describe('moving twilight orchestrator', () => {
       prompt: 'day to twilight with camera motion',
       customPrompt: overrides.customPrompt,
       timelapseMotion: overrides.timelapseMotion || 'dolly-forward',
+      pauseForPreview: Boolean(overrides.pauseForPreview),
       settings: {
         duration: overrides.duration || 5,
         resolution: overrides.resolution || '720p',
@@ -206,7 +207,7 @@ describe('moving twilight orchestrator', () => {
       },
     });
     await job.pending;
-    return { jobs, job: jobs.get(job.id), calls, dir };
+    return { jobs, job: jobs.get(job.id), calls, dir, orchestrator };
   }
 
   it('runs all four stages and selects kling-4.0 for the final interpolation', async () => {
@@ -280,6 +281,42 @@ describe('moving twilight orchestrator', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('pauses after the twilight end frame when pauseForPreview is set', async () => {
+    const { jobs, job, calls, dir, orchestrator } = await runPipeline({ pauseForPreview: true });
+    assert.equal(job.status, 'awaiting_preview');
+    assert.equal(job.previewReady, true);
+    assert.equal(job.stageLabel, 'Ready for review');
+    assert.equal(job.videoUrl, null);
+    assert.equal(job.tempCleaned, undefined);
+    assert.equal(calls.filter((item) => item.type === 'create').length, 1);
+    assert.ok(orchestrator.previewPath(job.id, 'start'));
+    assert.ok(orchestrator.previewPath(job.id, 'end'));
+    await fs.access(orchestrator.previewPath(job.id, 'start'));
+    await fs.access(orchestrator.previewPath(job.id, 'end'));
+
+    const continued = orchestrator.continueJob(job.id);
+    await continued.pending;
+    const finished = jobs.get(job.id);
+    assert.equal(finished.status, 'completed');
+    assert.equal(finished.videoUrl, 'https://cdn.test/final.mp4');
+    assert.equal(calls.filter((item) => item.type === 'create').length, 2);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('regenerates the paused twilight end frame with an updated custom prompt', async () => {
+    const { jobs, job, calls, dir, orchestrator } = await runPipeline({
+      pauseForPreview: true,
+      customPrompt: 'Keep the porch lights warm.',
+    });
+    assert.equal(job.status, 'awaiting_preview');
+    await orchestrator.regenerateEndFrame(job.id, 'Add a faint moon above the ridge.');
+    const endFrames = calls.filter((item) => item.type === 'endFrame');
+    assert.equal(endFrames.length, 2);
+    assert.match(endFrames[1].params.prompt, /faint moon above the ridge/i);
+    assert.equal(jobs.get(job.id).status, 'awaiting_preview');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
   it('stops cleanly when the job is cancelled', async () => {
     const jobs = createJobStore();
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cinemotion-cancel-'));
@@ -350,6 +387,39 @@ describe('moving twilight HTTP status', () => {
     assert.equal(body.stageLabel, 'Converting end frame to twilight');
     assert.equal(body.progress, 54);
     assert.equal(body.pipeline, 'moving-twilight');
+  });
+
+  it('exposes preview URLs when a moving twilight job is awaiting review', async () => {
+    const job = jobs.create({
+      id: 'twilight-job-preview',
+      pipeline: 'moving-twilight',
+      status: 'awaiting_preview',
+      progress: 64,
+      stage: 3,
+      stageLabel: 'Ready for review',
+      previewReady: true,
+      pauseForPreview: true,
+      timelapseMotion: 'dolly-forward',
+    });
+    const response = await fetch(`http://127.0.0.1:${port}/api/status/${job.id}`);
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.status, 'awaiting_preview');
+    assert.equal(body.previewReady, true);
+    assert.equal(body.startFrameUrl, `/api/moving-twilight/${job.id}/preview/start`);
+    assert.equal(body.endFrameUrl, `/api/moving-twilight/${job.id}/preview/end`);
+  });
+
+  it('rejects continue when the job is not waiting for review', async () => {
+    jobs.create({
+      id: 'twilight-job-continue-miss',
+      pipeline: 'moving-twilight',
+      status: 'processing',
+    });
+    const response = await fetch(`http://127.0.0.1:${port}/api/moving-twilight/twilight-job-continue-miss/continue`, {
+      method: 'POST',
+    });
+    assert.equal(response.status, 409);
   });
 
   it('cancels a pipeline job through POST /api/cancel/:jobId', async () => {

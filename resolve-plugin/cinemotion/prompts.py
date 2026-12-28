@@ -47,8 +47,29 @@ TRANSITIONS = {
     "seasons": (
         "Photorealistic seasonal transition. Foliage, lawn, and sky lighting shift while the house stays identical."
     ),
+    "interior-shadow": (
+        "Photorealistic interior sunbeam timelapse. Warm afternoon sunlight and architectural shadows "
+        "slowly travel across the room. Geometry and furniture stay locked."
+    ),
+    "weather-sky": (
+        "Photorealistic weather and sky transition. Sky and atmosphere shift while the property structure stays identical."
+    ),
     "custom": "Seamless photorealistic transition from the start frame to the end frame with locked framing.",
 }
+
+EFFECT_PRESETS = (
+    ("day-to-night", "Sunset / Twilight Timelapse"),
+    ("interior-shadow", "Interior Shadow / Sunbeam Timelapse"),
+    ("virtual-staging", "Virtual Staging"),
+    ("seasons", "Season Change"),
+    ("weather-sky", "Weather / Sky Shift"),
+    ("pond-fill", "Pond Fill"),
+    ("custom", "Custom"),
+)
+EFFECT_PRESET_LABELS = tuple(label for _id, label in EFFECT_PRESETS)
+EFFECT_PRESET_BY_LABEL = {label: preset_id for preset_id, label in EFFECT_PRESETS}
+EFFECT_PRESET_BY_LABEL.update({preset_id: preset_id for preset_id, _label in EFFECT_PRESETS})
+DEFAULT_EFFECT_PRESET_LABEL = "Sunset / Twilight Timelapse"
 
 SEASON_PAIRS = {
     "summer-autumn": "Shift from summer to autumn.",
@@ -70,6 +91,15 @@ END_FRAME_PROMPTS = {
     "virtual-staging": "Same empty room and camera angle, now tastefully staged as a luxury interior.",
     "pond-fill": "Same pond and camera angle, now filled with clear rippling water.",
     "seasons": "Same property and camera angle in the target season. Change foliage and seasonal light only.",
+    "interior-shadow": (
+        "Same camera angle, room, furniture, and geometry. Shift the lighting to later afternoon: "
+        "realistic warm sunlight and architectural shadows have moved across the floors, walls, and furniture. "
+        "Keep every object locked in place."
+    ),
+    "weather-sky": (
+        "Same camera angle and property structure. Shift the sky and weather to dramatic golden hour, "
+        "a clear blue sky, or crisp weather. Keep the house, landscaping, and composition identical."
+    ),
 }
 
 TIMELAPSE_MOTION_OPTIONS = (
@@ -129,12 +159,26 @@ def camera_prompt(movement, duration=3):
     )
 
 
+def normalize_effect_preset(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return "day-to-night"
+    mapped = EFFECT_PRESET_BY_LABEL.get(raw) or EFFECT_PRESET_BY_LABEL.get(raw.lower())
+    if mapped:
+        return mapped
+    lowered = raw.lower().replace("_", "-")
+    return lowered if lowered in TRANSITIONS else "day-to-night"
+
+
 def transition_prompt(transition, duration=3, season_pair="summer-autumn", custom="", has_end_frame=False):
     prompt = TRANSITIONS.get(transition, TRANSITIONS["custom"])
     if transition == "seasons":
         prompt = f"{prompt} {SEASON_PAIRS.get(season_pair, SEASON_PAIRS['summer-autumn'])}"
+    custom = str(custom or "").strip()
     if transition == "custom" and custom:
         prompt = custom
+    elif custom:
+        prompt = f"{prompt} {custom}".strip()
     if has_end_frame:
         prompt = f"{prompt} Begin exactly on the start frame and finish exactly on the end frame."
     return f"{prompt} Duration {duration} seconds."

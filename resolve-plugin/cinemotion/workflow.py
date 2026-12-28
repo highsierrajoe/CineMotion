@@ -1,0 +1,170 @@
+"""UI-independent generation workflow helpers for the Resolve plugin."""
+
+from __future__ import annotations
+
+from .prompts import (
+    DEFAULT_EFFECT_PRESET_LABEL,
+    DEFAULT_TIMELAPSE_MOTION_LABEL,
+    normalize_effect_preset,
+    normalize_timelapse_motion,
+)
+
+TAB_CAMERA = 0
+TAB_EFFECTS = 1
+TAB_BATCH = 2
+TAB_LABELS = ("Camera Motion", "AI Effects & Transitions", "Batch Bin")
+
+IMAGE_STAGES = (
+    "Grabbing frames",
+    "Base camera move",
+    "Generating AI end frame",
+    "Ready for review",
+    "Done",
+)
+VIDEO_STAGES = (
+    "Submitted",
+    "Rendering",
+    "Downloading",
+    "Remuxing & Importing to Resolve",
+)
+
+
+def source_is_still(source):
+    if not source:
+        return False
+    return bool(source.get("still") or source.get("type") == "still")
+
+
+def camera_motion_enabled(source, preset):
+    return source_is_still(source) and normalize_effect_preset(preset) == "day-to-night"
+
+
+def season_enabled(preset):
+    return normalize_effect_preset(preset) == "seasons"
+
+
+def custom_prompt_required(preset):
+    return normalize_effect_preset(preset) == "custom"
+
+
+def uses_moving_twilight(source, preset, motion):
+    movement = normalize_timelapse_motion(motion or DEFAULT_TIMELAPSE_MOTION_LABEL)
+    return (
+        source_is_still(source)
+        and normalize_effect_preset(preset) == "day-to-night"
+        and movement in {"dolly-forward", "orbit-counter"}
+    )
+
+
+def preview_html(path, width=270):
+    if not path:
+        return ""
+    uri = path if str(path).startswith("file:") else f"file://{path}"
+    return f'<img src="{uri}" width="{int(width)}">'
+
+
+def thumbnail_html(path, width=160):
+    return preview_html(path, width=width)
+
+
+def image_stage_for_status(task, moving=False):
+    status = str((task or {}).get("status") or "").strip().lower()
+    stage = (task or {}).get("stage")
+    label = str((task or {}).get("stageLabel") or "").lower()
+    if status == "awaiting_preview" or "ready for review" in label:
+        return "Ready for review"
+    if status in {"completed", "succeed", "succeeded"} and not (task or {}).get("videoUrl"):
+        return "Done"
+    if "grab" in label:
+        return "Grabbing frames"
+    if moving and (stage == 1 or "camera move" in label or "daytime" in label):
+        return "Base camera move"
+    if stage in {2, 3} or "end frame" in label or "twilight" in label or "editing" in status:
+        return "Generating AI end frame"
+    if (task or {}).get("endFrameProvider"):
+        return "Generating AI end frame"
+    return "Generating AI end frame"
+
+
+def video_stage_for_status(task):
+    status = str((task or {}).get("status") or "").strip().lower()
+    label = str((task or {}).get("stageLabel") or status).lower()
+    if "download" in label:
+        return "Downloading"
+    if "remux" in label or "import" in label:
+        return "Remuxing & Importing to Resolve"
+    if status in {"submitted", "queued"} or "submit" in label:
+        return "Submitted"
+    return "Rendering"
+
+
+def image_progress_for_stage(stage):
+    mapping = {
+        "Grabbing frames": 12,
+        "Base camera move": 38,
+        "Generating AI end frame": 72,
+        "Ready for review": 100,
+        "Done": 100,
+        "Idle": 0,
+    }
+    return mapping.get(stage, 8)
+
+
+def video_progress_for_stage(stage, reported=None):
+    mapping = {
+        "Submitted": 8,
+        "Rendering": 55,
+        "Downloading": 90,
+        "Remuxing & Importing to Resolve": 96,
+        "Complete": 100,
+        "Idle": 0,
+    }
+    if reported is not None:
+        try:
+            value = int(reported)
+            if value not in {0, 50} and 0 < value < 100:
+                return max(mapping.get(stage, 10), min(99, value))
+        except (TypeError, ValueError):
+            pass
+    return mapping.get(stage, 10)
+
+
+def validate_effect_request(preset, custom_prompt):
+    preset_id = normalize_effect_preset(preset or DEFAULT_EFFECT_PRESET_LABEL)
+    custom = str(custom_prompt or "").strip()
+    if preset_id == "custom" and not custom:
+        raise ValueError("Custom prompt is required for the Custom preset")
+    return preset_id, custom
+
+
+def plan_generation(tab, source, preset, motion, custom_prompt="", preview=False, different_out=None):
+    """Return a generation plan for the active tab and detected source."""
+    still = source_is_still(source)
+    if tab == TAB_CAMERA:
+        return {
+            "feature": "camera",
+            "workflow": "single-frame",
+            "needs_end_frame": False,
+            "moving_twilight": False,
+            "preview": False,
+            "use_clip_motion": not still,
+            "custom_prompt": "",
+        }
+    preset_id, custom = validate_effect_request(preset, custom_prompt)
+    moving = uses_moving_twilight(source, preset_id, motion)
+    if not still:
+        moving = False
+    needs_end = True
+    if different_out:
+        needs_end = False
+    return {
+        "feature": "transition",
+        "transition": preset_id,
+        "workflow": "generated-end-frame" if needs_end else "two-frame",
+        "needs_end_frame": needs_end,
+        "moving_twilight": moving,
+        "preview": bool(preview),
+        "use_clip_motion": (not still) and not moving,
+        "custom_prompt": custom,
+        "timelapse_motion": normalize_timelapse_motion(motion) if moving or preset_id == "day-to-night" else "none",
+    }

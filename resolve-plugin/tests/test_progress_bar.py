@@ -7,9 +7,11 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
 from cinemotion.prompts import LISTED_CAMERA_MOVES
+from cinemotion.progress_ui import apply_styled_progress, progress_fill_width
 from cinemotion.ui import (
     PROGRESS_KIND_LABEL,
     PROGRESS_KIND_NATIVE,
+    PROGRESS_KIND_STYLED,
     apply_progress,
     build_main_layout,
     create_main_window,
@@ -33,6 +35,8 @@ class FakeWidget:
         self.Enabled = spec.get("Enabled", True)
         self.Checked = spec.get("Checked", False)
         self.CurrentText = ""
+        self.MinimumSize = spec.get("MinimumSize", [0, 11])
+        self.MaximumSize = spec.get("MaximumSize", [0, 11])
         self.items = []
 
     def AddItems(self, values):
@@ -76,6 +80,17 @@ class FakeUI:
 
     def TextEdit(self, spec):
         return self._make("TextEdit", spec)
+
+    def LineEdit(self, spec):
+        return self._make("LineEdit", spec)
+
+    def TabBar(self, spec):
+        return self._make("TabBar", spec)
+
+    def Stack(self, spec, children=None):
+        widget = self._make("Stack", spec)
+        widget.children = children or []
+        return widget
 
     def Button(self, spec):
         return self._make("Button", spec)
@@ -211,56 +226,49 @@ class ProgressHelperTests(unittest.TestCase):
 
 
 class ProgressWidgetFallbackTests(unittest.TestCase):
-    def test_missing_progress_bar_uses_label_fallback(self):
+    def test_resolve_21_uses_styled_label_progress_bars(self):
         ui = UIWithoutProgressBar(FakeUI(progress_bar="missing"))
         self.assertFalse(native_progress_bar_available(ui))
-        self.assertEqual(progress_widget_candidates(ui), [PROGRESS_KIND_LABEL])
+        self.assertEqual(progress_widget_candidates(ui), [PROGRESS_KIND_STYLED])
         window, kind = create_main_window(FakeDispatcher(), ui)
-        self.assertEqual(kind, PROGRESS_KIND_LABEL)
+        self.assertEqual(kind, PROGRESS_KIND_STYLED)
         items = window.GetItems()
-        self.assertEqual(items["Progress"].kind, "Label")
-        self.assertIn("ProgressStatus", items)
+        self.assertEqual(items["VideoFill"].kind, "Label")
+        self.assertIn("VideoStatus", items)
+        self.assertIn("ImageFill", items)
         self.assertIn("ascending-dolly-push-in", LISTED_CAMERA_MOVES)
 
-    def test_unknown_native_progress_bar_falls_back_without_failing_window_creation(self):
+    def test_window_creation_does_not_require_native_progress_bar(self):
         ui = FakeUI(progress_bar="raises")
         dispatcher = FakeDispatcher()
         window, kind = create_main_window(dispatcher, ui)
-        self.assertEqual(kind, PROGRESS_KIND_LABEL)
-        self.assertEqual(window.GetItems()["Progress"].kind, "Label")
+        self.assertEqual(kind, PROGRESS_KIND_STYLED)
+        self.assertEqual(window.GetItems()["VideoFill"].kind, "Label")
 
-    def test_add_window_rejection_of_native_widget_retries_with_label_bar(self):
-        ui = FakeUI(progress_bar="native")
-        dispatcher = FakeDispatcher(reject_native=True)
-        window, kind = create_main_window(dispatcher, ui)
-        self.assertEqual(dispatcher.attempts[0], "native")
-        self.assertEqual(dispatcher.attempts[-1], "label")
-        self.assertIn("label", dispatcher.attempts)
-        self.assertEqual(kind, PROGRESS_KIND_LABEL)
-        self.assertEqual(window.GetItems()["Progress"].kind, "Label")
+    def test_styled_progress_fill_width_matches_percent(self):
+        self.assertEqual(progress_fill_width(0, 200), 0)
+        self.assertEqual(progress_fill_width(50, 200), 100)
+        self.assertEqual(progress_fill_width(100, 200), 200)
 
-    def test_native_progress_bar_is_used_when_window_creation_succeeds(self):
+    def test_styled_progress_bar_resets_and_reaches_completion(self):
         ui = FakeUI(progress_bar="native")
         window, kind = create_main_window(FakeDispatcher(), ui)
-        self.assertEqual(kind, PROGRESS_KIND_NATIVE)
         items = window.GetItems()
-        self.assertEqual(items["Progress"].kind, "ProgressBar")
         apply_progress(items, kind, 64, progress_status_label("processing", 9, 64))
-        self.assertEqual(items["Progress"].Value, 64)
-        self.assertIn("64%", items["ProgressStatus"].Text)
+        self.assertEqual(items["VideoFill"].MinimumSize[0], progress_fill_width(64))
+        self.assertIn("64%", items["VideoStatus"].Text)
         reset_progress(items, kind, stage="Stopped")
-        self.assertEqual(items["Progress"].Value, 0)
-        self.assertIn("Stopped", items["ProgressStatus"].Text)
+        self.assertEqual(items["VideoFill"].MinimumSize[0], 0)
+        self.assertIn("Stopped", items["VideoStatus"].Text)
 
     def test_label_progress_bar_resets_and_reaches_completion(self):
         ui = UIWithoutProgressBar(FakeUI(progress_bar="missing"))
-        items = FakeWindow(build_main_layout(ui, PROGRESS_KIND_LABEL)).GetItems()
-        apply_progress(items, PROGRESS_KIND_LABEL, 100, progress_status_label("Complete", 18, 100))
-        self.assertEqual(items["Progress"].Text, progress_bar_text(100))
-        self.assertIn("100%", items["ProgressStatus"].Text)
-        reset_progress(items, PROGRESS_KIND_LABEL, stage="Failed")
-        self.assertEqual(items["Progress"].Text, progress_bar_text(0))
-        self.assertIn("Failed", items["ProgressStatus"].Text)
+        items = FakeWindow(build_main_layout(ui, PROGRESS_KIND_STYLED)).GetItems()
+        apply_styled_progress(items, "Video", 100, progress_status_label("Complete", 18, 100))
+        self.assertEqual(items["VideoFill"].MinimumSize[0], progress_fill_width(100))
+        reset_progress(items, PROGRESS_KIND_STYLED, stage="Failed")
+        self.assertEqual(items["VideoFill"].MinimumSize[0], 0)
+        self.assertIn("Failed", items["VideoStatus"].Text)
 
 
 class CleanerLogTests(unittest.TestCase):

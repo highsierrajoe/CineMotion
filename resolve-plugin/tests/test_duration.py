@@ -75,6 +75,17 @@ class FakeUI:
     def TextEdit(self, spec):
         return FakeWidget(spec, kind="TextEdit")
 
+    def LineEdit(self, spec):
+        return FakeWidget(spec, kind="LineEdit")
+
+    def TabBar(self, spec):
+        return FakeWidget(spec, kind="TabBar")
+
+    def Stack(self, spec, children=None):
+        widget = FakeWidget(spec, kind="Stack")
+        widget.children = children or []
+        return widget
+
     def Button(self, spec):
         return FakeWidget(spec, kind="Button")
 
@@ -101,6 +112,9 @@ class FakeWindow:
         widget_id = getattr(node, "ID", None)
         if widget_id:
             self._items[widget_id] = node
+        children = getattr(node, "children", None)
+        if children:
+            self._collect(children)
 
     def GetItems(self):
         return self._items
@@ -116,7 +130,9 @@ class FakeDispatcher:
             return any(self._contains_spin(child) for child in node)
         if isinstance(node, dict):
             return self._contains_spin(node.get("children") or [])
-        return getattr(node, "kind", None) == "SpinBox"
+        if getattr(node, "kind", None) == "SpinBox":
+            return True
+        return self._contains_spin(getattr(node, "children", None) or [])
 
     def AddWindow(self, props, layout):
         spin = self._contains_spin(layout)

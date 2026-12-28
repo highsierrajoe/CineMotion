@@ -90,17 +90,14 @@ class AppendDefaultTests(unittest.TestCase):
 class GenerationControlTests(unittest.TestCase):
     def test_stop_enables_only_while_running_and_controls_reenable_afterward(self):
         items = {
-            "Grab": FakeWidget(True),
+            "RefreshSource": FakeWidget(True),
             "Generate": FakeWidget(True),
             "Stop": FakeWidget(False),
             "Close": FakeWidget(True),
-            "Feature": FakeWidget(True),
             "Move": FakeWidget(True),
-            "Transition": FakeWidget(True),
+            "EffectPreset": FakeWidget(True),
             "TimelapseMotion": FakeWidget(True),
             "Season": FakeWidget(True),
-            "Source": FakeWidget(True),
-            "Workflow": FakeWidget(True),
             "Duration": FakeWidget(True),
             "Resolution": FakeWidget(True),
             "Mode": FakeWidget(True),
@@ -109,13 +106,13 @@ class GenerationControlTests(unittest.TestCase):
         }
         set_generation_controls(items, running=True)
         self.assertFalse(items["Generate"].Enabled)
-        self.assertFalse(items["Grab"].Enabled)
+        self.assertFalse(items["RefreshSource"].Enabled)
         self.assertTrue(items["Stop"].Enabled)
         self.assertTrue(items["Close"].Enabled)
 
         set_generation_controls(items, running=False)
         self.assertTrue(items["Generate"].Enabled)
-        self.assertTrue(items["Grab"].Enabled)
+        self.assertTrue(items["RefreshSource"].Enabled)
         self.assertFalse(items["Stop"].Enabled)
         self.assertTrue(items["Append"].Enabled)
 

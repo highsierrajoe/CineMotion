@@ -117,7 +117,24 @@ describe('prompt builders', () => {
     });
     assert.match(twilight, /twilight/i);
     assert.match(twilight, /oak tree unchanged/i);
-    assert.equal(listTransitions().length, 5);
+    assert.equal(listTransitions().length, 7);
+    const ids = listTransitions().map((item) => item.id);
+    assert.ok(ids.includes('interior-shadow'));
+    assert.ok(ids.includes('weather-sky'));
+    const shadow = buildEndFramePrompt({
+      transition: 'interior-shadow',
+      customPrompt: 'Keep the oak floors unchanged.',
+    });
+    assert.match(shadow, /architectural shadows/i);
+    assert.match(shadow, /oak floors unchanged/i);
+    const weather = buildEndFramePrompt({ transition: 'weather-sky' });
+    assert.match(weather, /golden hour/i);
+    const weatherVideo = buildTransitionPrompt({
+      transition: 'weather-sky',
+      duration: 5,
+      customPrompt: 'Favor a crisp winter sky.',
+    });
+    assert.match(weatherVideo, /crisp winter sky/i);
   });
 
   it('builds a locked-camera interior shadow timelapse prompt', () => {

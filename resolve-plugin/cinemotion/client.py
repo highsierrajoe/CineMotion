@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
@@ -83,7 +84,7 @@ class CineMotionClient:
                  model=None, movement="dolly-forward", transition="day-to-night",
                  season_pair="summer-autumn", workflow="single-frame", end_path=None,
                  custom_prompt="", prompt=None, on_progress=None, should_stop=None,
-                 timelapse_motion=None):
+                 timelapse_motion=None, pause_for_preview=False):
         prompt = prompt or build_prompt(
             feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
         )
@@ -97,7 +98,7 @@ class CineMotionClient:
             return self._generate_via_backend(
                 start_path, end_path, feature, duration, resolution, mode, model,
                 movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
-                should_stop, motion,
+                should_stop, motion, pause_for_preview,
             )
         if is_moving_twilight(feature, transition, motion or "none", bool(end_path)):
             raise RuntimeError(MOVING_TWILIGHT_BACKEND_REQUIRED)
@@ -117,7 +118,7 @@ class CineMotionClient:
 
     def _generate_via_backend(self, start_path, end_path, feature, duration, resolution, mode, model,
                               movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
-                              should_stop=None, timelapse_motion=None):
+                              should_stop=None, timelapse_motion=None, pause_for_preview=False):
         fields = {
             "prompt": prompt,
             "feature": feature,
@@ -133,6 +134,8 @@ class CineMotionClient:
         }
         if feature == "transition" and transition == "day-to-night":
             fields["timelapseMotion"] = timelapse_motion or "none"
+        if pause_for_preview:
+            fields["pauseForPreview"] = "true"
         files = {"image": start_path}
         if end_path:
             files["endImage"] = end_path
@@ -165,9 +168,104 @@ class CineMotionClient:
                 on_progress(status)
             if status.get("status") == "completed":
                 return status
+            if status.get("status") == "awaiting_preview":
+                return status
             if status.get("status") == "failed":
                 raise RuntimeError(status.get("error") or "Generation failed")
             interruptible_sleep(4, should_stop=should_stop)
+
+    def save_image_url(self, image_url, dest_path):
+        os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+        if str(image_url).startswith("data:"):
+            payload = str(image_url).split(",", 1)[1]
+            with open(dest_path, "wb") as handle:
+                handle.write(base64.b64decode(payload))
+            return dest_path
+        if str(image_url).startswith("/") and self.backend_url:
+            image_url = f"{self.backend_url}{image_url}"
+        with urllib.request.urlopen(image_url, timeout=180) as response:
+            data = response.read()
+        with open(dest_path, "wb") as handle:
+            handle.write(data)
+        return dest_path
+
+    def generate_end_frame(self, start_path, dest_path, transition="day-to-night",
+                           season_pair="summer-autumn", custom_prompt="", should_stop=None):
+        raise_if_stopped(should_stop)
+        if self.backend_url:
+            result = self._backend(
+                "POST",
+                "/api/generate-end-frame",
+                fields={
+                    "transition": transition,
+                    "seasonPair": season_pair,
+                    "customPrompt": custom_prompt,
+                },
+                files={"image": start_path},
+            )
+            image_url = result.get("imageUrl")
+            if not image_url:
+                raise RuntimeError(result.get("error") or "End-frame generation returned no image")
+            self.last_end_frame_provider = result.get("endFrameProvider")
+            return {
+                "path": self.save_image_url(image_url, dest_path),
+                "provider": result.get("endFrameProvider"),
+                "prompt": result.get("prompt"),
+            }
+        start_b64 = self._file_b64(start_path)
+        generated = generate_end_frame(
+            start_b64,
+            end_frame_prompt(transition, season_pair, custom_prompt),
+            kling=self.kling,
+            gemini=self.gemini,
+            should_stop=should_stop,
+        )
+        self.last_end_frame_provider = generated.get("provider")
+        if generated.get("bytes"):
+            with open(dest_path, "wb") as handle:
+                handle.write(generated["bytes"])
+        else:
+            self.kling.download(generated["imageUrl"], dest_path)
+        return {"path": dest_path, "provider": generated.get("provider")}
+
+    def continue_moving_twilight(self, job_id, on_progress=None, should_stop=None):
+        if not self.backend_url:
+            raise RuntimeError("Moving twilight preview requires the CineMotion backend")
+        created = self._backend("POST", f"/api/moving-twilight/{job_id}/continue")
+        self.last_job_id = job_id
+        if on_progress:
+            on_progress(created)
+        while True:
+            if callable(should_stop) and should_stop():
+                self.cancel_active_job()
+                raise_if_stopped(should_stop)
+            status = self._backend("GET", f"/api/status/{job_id}")
+            if on_progress:
+                on_progress(status)
+            if status.get("status") == "completed":
+                return status
+            if status.get("status") == "failed":
+                raise RuntimeError(status.get("error") or "Generation failed")
+            interruptible_sleep(4, should_stop=should_stop)
+
+    def regenerate_moving_twilight_end_frame(self, job_id, custom_prompt=""):
+        if not self.backend_url:
+            raise RuntimeError("Moving twilight preview requires the CineMotion backend")
+        return self._backend(
+            "POST",
+            f"/api/moving-twilight/{job_id}/regenerate-end-frame",
+            json_body={"customPrompt": custom_prompt},
+        )
+
+    def download_preview_frames(self, status, start_dest, end_dest):
+        start_url = (status or {}).get("startFrameUrl")
+        end_url = (status or {}).get("endFrameUrl")
+        if not start_url or not end_url:
+            raise RuntimeError("Preview frames are not ready")
+        return {
+            "start": self.save_image_url(start_url, start_dest),
+            "end": self.save_image_url(end_url, end_dest),
+        }
 
     def _file_b64(self, path):
         import base64

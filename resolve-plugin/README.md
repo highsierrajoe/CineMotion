@@ -54,10 +54,15 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 
 ## UI notes
 
+- The window uses a Resolve-dark three-tab layout: **Camera Motion**, **AI Effects & Transitions**, and **Batch Bin**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. The active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`.
+- **Refresh** auto-detects timeline In/Out marks, the clip under the playhead, or a selected Media Pool still. Frames are grabbed with Resolve 21.2 `ExportFrame` when available, with `ExportCurrentFrameAsStill` as the older-Resolve fallback. Grabbed stills use unique filenames.
+- AI Effects include Sunset / Twilight, Interior Shadow / Sunbeam, Virtual Staging, Season Change, Weather / Sky Shift, Pond Fill, and Custom. The Custom Prompt box is always visible and is sent as `customPrompt`.
+- **Preview AI end frame before sending to Kling** is off by default. When enabled, the plugin pauses after Nano Banana and shows Start / AI End thumbnails with Approve, Regenerate, and Cancel.
+- Image Generation and Video Generation use styled two-label progress bars with stage, elapsed time, and percent. Kling's placeholder `50%` still falls back to a smooth time-based fill.
+- Batch Bin lists nested Media Pool bins as paths, counts stills, runs sequentially, records per-clip failures, and offers **Retry Failed**. The previously active Media Pool folder is restored after import.
+- Model, Mode, and Resolution live in a compact **Advanced** section. Preferences persist in `~/.cinemotion-prefs.json`.
 - The Log box auto-scrolls so the newest milestone stays visible.
-- Generation progress is shown on a dedicated bar plus a single-line stage / elapsed / percent label. Repeated poll updates stay off the Log.
-- Fusion UIManager on Resolve Studio 21.2 does not document a native `ProgressBar` widget. The plugin uses `ui.ProgressBar` only when window creation succeeds, and otherwise draws a Label-based bar so the window still opens.
-- **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bar, and re-enables the controls.
+- **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bars, and re-enables the controls.
 - **Append generated clip to the active timeline** is checked by default.
 - Duration is a numeric SpinBox (ComboBox fallback if Fusion rejects SpinBox). Default is 3 seconds. The label shows the selected model's allowed range, such as `Duration (3–30s)` for `kling-4.0` or `Duration (5 or 10s)` for `kling-2.6`. Switching models updates the min/max and clamps the current value.
 - Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.

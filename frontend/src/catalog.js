@@ -27,6 +27,8 @@ export const TRANSITIONS = [
   { id: 'virtual-staging', name: 'Virtual Staging', description: 'Empty room becomes staged' },
   { id: 'pond-fill', name: 'Pond Filling', description: 'Dry basin fills with water' },
   { id: 'seasons', name: 'Seasons Changing', description: 'Selectable seasonal shift' },
+  { id: 'interior-shadow', name: 'Interior Shadow / Sunbeam Timelapse', description: 'Warm sunlight and shadows shift across the room' },
+  { id: 'weather-sky', name: 'Weather / Sky Shift', description: 'Golden-hour, clear-sky, or crisp weather shift' },
   { id: 'custom', name: 'Custom Before / After', description: 'Interpolate two provided frames' },
 ];
 

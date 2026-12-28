@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
+import uuid
 from datetime import datetime
+
+STILL_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".webp"}
 
 
 class ResolveBridgeError(RuntimeError):
@@ -24,6 +27,48 @@ def frames_to_timecode(frame, fps, start_timecode="01:00:00:00"):
     minutes = total % 60
     hours = total // 60
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}:{frames:02d}"
+
+
+def unique_frame_path(folder, stem, role):
+    os.makedirs(folder, exist_ok=True)
+    safe_stem = "".join(char if char.isalnum() or char in "-_" else "-" for char in str(stem or "frame"))
+    safe_stem = safe_stem.strip("-_") or "frame"
+    token = uuid.uuid4().hex[:8]
+    stamp = datetime.now().strftime("%H%M%S")
+    return os.path.join(folder, f"{safe_stem}-{role}-{stamp}-{token}.png")
+
+
+def clip_file_path(clip):
+    if clip is None or not hasattr(clip, "GetClipProperty"):
+        return ""
+    props = clip.GetClipProperty() or {}
+    return str(props.get("File Path") or props.get("File Path ") or "").strip()
+
+
+def clip_type(clip):
+    if clip is None or not hasattr(clip, "GetClipProperty"):
+        return ""
+    props = clip.GetClipProperty() or {}
+    return str(props.get("Type") or props.get("Clip Type") or "").strip()
+
+
+def is_still_clip(clip):
+    path = clip_file_path(clip)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in STILL_EXTENSIONS:
+        return True
+    kind = clip_type(clip).lower()
+    return kind == "still" or kind == "still image"
+
+
+def _call(obj, name, *args):
+    method = getattr(obj, name, None) if obj is not None else None
+    if not callable(method):
+        return None
+    try:
+        return method(*args)
+    except Exception:
+        return None
 
 
 class ResolveBridge:
@@ -49,11 +94,32 @@ class ResolveBridge:
         return float(value or 24)
 
     def export_playhead_frame(self, dest_path):
-        os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+        os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
         ok = self.project.ExportCurrentFrameAsStill(dest_path)
         if not ok or not os.path.exists(dest_path):
             raise ResolveBridgeError("Could not export the current playhead frame")
         return dest_path
+
+    def export_native_frame(self, target, offset, dest_path):
+        """Export a frame with Resolve 21.2 ExportFrame, without moving the playhead."""
+        os.makedirs(os.path.dirname(dest_path) or ".", exist_ok=True)
+        exporter = getattr(target, "ExportFrame", None) if target is not None else None
+        if callable(exporter):
+            try:
+                ok = exporter(int(offset), {"outputType": "file", "filePath": dest_path})
+            except Exception:
+                ok = False
+            if ok and os.path.exists(dest_path):
+                return dest_path
+        return None
+
+    def export_frame_or_fallback(self, target, offset, dest_path, fallback_timecode=None):
+        exported = self.export_native_frame(target, offset, dest_path)
+        if exported:
+            return exported
+        if fallback_timecode:
+            return self.export_frame_at_timecode(fallback_timecode, dest_path)
+        return self.export_playhead_frame(dest_path)
 
     def export_frame_at_timecode(self, timecode, dest_path):
         timeline = self.project.GetCurrentTimeline()
@@ -98,13 +164,18 @@ class ResolveBridge:
         clips = self.media_pool.GetSelectedClips() or []
         paths = []
         for clip in clips:
-            path = None
-            if hasattr(clip, "GetClipProperty"):
-                props = clip.GetClipProperty() or {}
-                path = props.get("File Path") or props.get("File Path ")
+            path = clip_file_path(clip)
             if path:
                 paths.append(path)
         return paths
+
+    def current_folder(self):
+        return _call(self.media_pool, "GetCurrentFolder")
+
+    def restore_folder(self, folder):
+        if folder is None:
+            return False
+        return bool(_call(self.media_pool, "SetCurrentFolder", folder))
 
     def ensure_bin(self, name="CineMotion"):
         root = self.media_pool.GetRootFolder()
@@ -118,17 +189,262 @@ class ResolveBridge:
         self.media_pool.SetCurrentFolder(folder)
         return folder
 
-    def import_clip(self, path, append=False):
-        self.ensure_bin("CineMotion")
-        items = self.media_pool.ImportMedia([path])
-        if not items:
-            raise ResolveBridgeError(f"Could not import {path}")
-        if append:
-            timeline = self.project.GetCurrentTimeline()
-            if not timeline:
-                raise ResolveBridgeError("No active timeline to append to")
-            self.media_pool.AppendToTimeline(items)
-        return items
+    def import_clip(self, path, append=False, bin_name="CineMotion"):
+        previous = self.current_folder()
+        try:
+            self.ensure_bin(bin_name or "CineMotion")
+            items = self.media_pool.ImportMedia([path])
+            if not items:
+                raise ResolveBridgeError(f"Could not import {path}")
+            if append:
+                timeline = self.project.GetCurrentTimeline()
+                if not timeline:
+                    raise ResolveBridgeError("No active timeline to append to")
+                self.media_pool.AppendToTimeline(items)
+            return items
+        finally:
+            self.restore_folder(previous)
+
+    def list_bins(self):
+        bins = []
+
+        def walk(folder, prefix):
+            name = folder.GetName() if hasattr(folder, "GetName") else "Bin"
+            path = f"{prefix} / {name}" if prefix else name
+            bins.append({"path": path, "name": name, "folder": folder})
+            for child in (_call(folder, "GetSubFolderList") or []):
+                walk(child, path)
+
+        root = self.media_pool.GetRootFolder()
+        walk(root, "")
+        return bins
+
+    def folder_by_path(self, path):
+        wanted = str(path or "").strip()
+        for item in self.list_bins():
+            if item["path"] == wanted:
+                return item["folder"]
+        return None
+
+    def stills_in_folder(self, folder):
+        clips = _call(folder, "GetClipList") or []
+        return [clip for clip in clips if is_still_clip(clip)]
+
+    def timeline_start_frame(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        start = _call(timeline, "GetStartFrame")
+        if start is not None:
+            return int(start)
+        return 0
+
+    def playhead_frame(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        current = _call(timeline, "GetCurrentFrame")
+        if current is not None:
+            return int(current)
+        timecode = _call(timeline, "GetCurrentTimecode") or "01:00:00:00"
+        start_tc = _call(timeline, "GetStartTimecode") or "01:00:00:00"
+        fps = int(round(self.fps()))
+        def to_frames(value):
+            parts = [int(part) for part in str(value).replace(";", ":").split(":")]
+            while len(parts) < 4:
+                parts.append(0)
+            return ((parts[0] * 3600) + (parts[1] * 60) + parts[2]) * fps + parts[3]
+        return self.timeline_start_frame(timeline) + (to_frames(timecode) - to_frames(start_tc))
+
+    def topmost_clip_at_playhead(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        if not timeline:
+            return None
+        playhead = self.playhead_frame(timeline)
+        track_count = int(_call(timeline, "GetTrackCount", "video") or 0)
+        found = None
+        for index in range(1, track_count + 1):
+            items = _call(timeline, "GetItemListInTrack", "video", index) or []
+            for item in items:
+                start = int(_call(item, "GetStart") or 0)
+                end = int(_call(item, "GetEnd") or start)
+                if start <= playhead < end:
+                    found = item
+        return found
+
+    def detect_source(self):
+        timeline = self.project.GetCurrentTimeline()
+        if timeline:
+            marks = _call(timeline, "GetMarkInOut") or {}
+            video = (marks or {}).get("video") or {}
+            if "in" in video and "out" in video:
+                return {
+                    "kind": "timeline-marks",
+                    "name": "Timeline In/Out",
+                    "type": "marks",
+                    "in_frame": int(video["in"]),
+                    "out_frame": int(video["out"]),
+                    "timeline": timeline,
+                    "item": None,
+                    "media": None,
+                    "path": None,
+                    "still": False,
+                }
+            item = _call(timeline, "GetCurrentVideoItem")
+            if item is None:
+                selected = _call(timeline, "GetSelectedClips") or []
+                item = selected[0] if selected else None
+            if item is None:
+                item = self.topmost_clip_at_playhead(timeline)
+            if item is not None:
+                media = _call(item, "GetMediaPoolItem")
+                path = clip_file_path(media) if media is not None else ""
+                still = is_still_clip(media) if media is not None else False
+                start = int(_call(item, "GetStart") or 0)
+                end = int(_call(item, "GetEnd") or (start + 1))
+                duration = max(1, int(_call(item, "GetDuration") or (end - start)))
+                return {
+                    "kind": "timeline-clip",
+                    "name": _call(item, "GetName") or "Timeline clip",
+                    "type": "still" if still else "video",
+                    "in_frame": start,
+                    "out_frame": max(start, end - 1),
+                    "duration": duration,
+                    "timeline": timeline,
+                    "item": item,
+                    "media": media,
+                    "path": path or None,
+                    "still": still,
+                }
+        selected = self.media_pool.GetSelectedClips() or []
+        if selected:
+            clip = selected[0]
+            path = clip_file_path(clip)
+            still = is_still_clip(clip)
+            marks = _call(clip, "GetMarkInOut") or {}
+            video = (marks or {}).get("video") or marks or {}
+            frames = None
+            props = _call(clip, "GetClipProperty") or {}
+            try:
+                frames = int(props.get("Frames") or props.get("End") or 0)
+            except (TypeError, ValueError):
+                frames = 0
+            in_frame = int(video["in"]) if "in" in video else 0
+            out_frame = int(video["out"]) if "out" in video else max(0, (frames or 1) - 1)
+            return {
+                "kind": "media-pool",
+                "name": _call(clip, "GetName") or os.path.basename(path) or "Media Pool clip",
+                "type": "still" if still else "video",
+                "in_frame": in_frame,
+                "out_frame": out_frame,
+                "duration": max(1, (frames or (out_frame + 1))),
+                "timeline": None,
+                "item": None,
+                "media": clip,
+                "path": path or None,
+                "still": still,
+            }
+        raise ResolveBridgeError("No timeline clip, In/Out marks, or Media Pool selection found")
+
+    def source_summary(self, source):
+        if not source:
+            return "No source detected"
+        name = source.get("name") or "Source"
+        kind = source.get("type") or source.get("kind")
+        if source.get("still") or kind == "still":
+            return f"{name}  ·  Still photo"
+        fps = self.fps()
+        start_tc = "01:00:00:00"
+        timeline = source.get("timeline")
+        if timeline is not None:
+            start_tc = _call(timeline, "GetStartTimecode") or start_tc
+        in_tc = frames_to_timecode(source.get("in_frame") or 0, fps, start_tc)
+        out_tc = frames_to_timecode(source.get("out_frame") or 0, fps, start_tc)
+        label = "Timeline In/Out" if source.get("kind") == "timeline-marks" else kind
+        return f"{name}  ·  {label}  ·  In {in_tc}  ·  Out {out_tc}"
+
+    def grab_source_frames(self, folder, source=None, in_override=None, out_override=None):
+        source = source or self.detect_source()
+        stem = source.get("name") or "source"
+        before = unique_frame_path(folder, stem, "in")
+        after = unique_frame_path(folder, stem, "out")
+        timeline = source.get("timeline")
+        fps = self.fps()
+        start_tc = _call(timeline, "GetStartTimecode") if timeline is not None else "01:00:00:00"
+
+        if source.get("still") and source.get("path") and in_override is None:
+            return {
+                "before": source["path"],
+                "after": out_override,
+                "source": source,
+            }
+
+        if source.get("kind") == "timeline-marks":
+            start_frame = self.timeline_start_frame(timeline)
+            in_frame = int(in_override if in_override is not None else source["in_frame"])
+            out_frame = int(out_override if out_override is not None else source["out_frame"])
+            self.export_frame_or_fallback(
+                timeline,
+                in_frame,
+                before,
+                frames_to_timecode(in_frame, fps, start_tc),
+            )
+            self.export_frame_or_fallback(
+                timeline,
+                out_frame,
+                after,
+                frames_to_timecode(out_frame, fps, start_tc),
+            )
+            return {"before": before, "after": after, "source": source}
+
+        if source.get("kind") == "timeline-clip":
+            item = source["item"]
+            duration = int(source.get("duration") or 1)
+            in_offset = 0 if in_override is None else max(0, int(in_override) - int(source["in_frame"]))
+            out_offset = (duration - 1) if out_override is None else max(0, int(out_override) - int(source["in_frame"]))
+            in_frame = int(source["in_frame"]) + in_offset
+            out_frame = int(source["in_frame"]) + out_offset
+            self.export_frame_or_fallback(
+                item,
+                in_offset,
+                before,
+                frames_to_timecode(in_frame, fps, start_tc),
+            )
+            if source.get("still"):
+                return {"before": before, "after": out_override, "source": source}
+            self.export_frame_or_fallback(
+                item,
+                out_offset,
+                after,
+                frames_to_timecode(out_frame, fps, start_tc),
+            )
+            return {"before": before, "after": after, "source": source}
+
+        media = source.get("media")
+        if source.get("still") and source.get("path"):
+            return {"before": source["path"], "after": out_override, "source": source}
+        in_offset = int(in_override if in_override is not None else source.get("in_frame") or 0)
+        out_offset = int(out_override if out_override is not None else source.get("out_frame") or 0)
+        exported_in = self.export_native_frame(media, in_offset, before)
+        exported_out = self.export_native_frame(media, out_offset, after)
+        if not exported_in or not exported_out:
+            if source.get("path") and os.path.exists(source["path"]):
+                return {"before": source["path"], "after": source["path"], "source": source}
+            raise ResolveBridgeError("Could not export Media Pool clip frames")
+        return {"before": before, "after": after, "source": source}
+
+    def set_mark_from_playhead(self, source, which="in"):
+        source = source or self.detect_source()
+        timeline = source.get("timeline") or self.project.GetCurrentTimeline()
+        if not timeline:
+            raise ResolveBridgeError("No active timeline")
+        playhead = self.playhead_frame(timeline)
+        if source.get("kind") == "timeline-clip":
+            start = int(source.get("in_frame") or 0)
+            end_exclusive = int(source.get("out_frame") or start) + 1
+            if playhead < start or playhead >= end_exclusive:
+                raise ResolveBridgeError("Playhead is outside the current clip")
+        if which == "out":
+            source["out_frame"] = playhead
+        else:
+            source["in_frame"] = playhead
+        return source
 
     def output_dir(self, root=None):
         root = root or os.path.expanduser("~/Movies/CineMotion")

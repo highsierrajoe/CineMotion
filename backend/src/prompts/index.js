@@ -23,8 +23,10 @@ function buildPromptForRequest(body = {}) {
       hasEndFrame: Boolean(body.hasEndFrame),
     });
   }
-  if (feature === 'timelapse' || body.movement === TIMELAPSE_ID) {
-    return buildTimelapsePrompt({ duration });
+  if (feature === 'timelapse' || body.movement === TIMELAPSE_ID || body.transition === 'interior-shadow') {
+    const custom = String(body.customPrompt || '').trim();
+    const prompt = buildTimelapsePrompt({ duration });
+    return custom ? `${prompt} ${custom}` : prompt;
   }
   return withNegativeCues(buildCameraPrompt({
     movement: body.movement,
