@@ -86,9 +86,6 @@ class CineMotionClient:
                  season_pair="summer-autumn", workflow="single-frame", end_path=None,
                  custom_prompt="", prompt=None, on_progress=None, should_stop=None,
                  timelapse_motion=None, pause_for_preview=False):
-        prompt = prompt or build_prompt(
-            feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
-        )
         self.last_end_frame_provider = None
         self.last_job_id = None
         raise_if_stopped(should_stop)
@@ -99,6 +96,14 @@ class CineMotionClient:
                 motion = normalize_timelapse_motion(timelapse_motion)
             if motion is None:
                 raise RuntimeError("Camera Move must be a supported move or Static (No Motion).")
+        moving_effect = is_moving_effect(feature, transition, motion or "none", bool(end_path))
+        if moving_effect:
+            # Backend builds the Stage 4 moving-camera transition prompt.
+            prompt = None
+        else:
+            prompt = prompt or build_prompt(
+                feature, duration, movement, transition, season_pair, custom_prompt, bool(end_path)
+            )
         if self.backend_url:
             return self._generate_via_backend(
                 start_path, end_path, feature, duration, resolution, mode, model,
@@ -125,7 +130,6 @@ class CineMotionClient:
                               movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
                               should_stop=None, timelapse_motion=None, pause_for_preview=False):
         fields = {
-            "prompt": prompt,
             "feature": feature,
             "duration": str(duration),
             "resolution": resolution,
@@ -137,6 +141,8 @@ class CineMotionClient:
             "workflow": workflow,
             "customPrompt": custom_prompt,
         }
+        if prompt:
+            fields["prompt"] = prompt
         if feature == "transition" and timelapse_motion not in (None, ""):
             fields["timelapseMotion"] = timelapse_motion or "none"
         if pause_for_preview:

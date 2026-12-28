@@ -69,7 +69,9 @@ from .workflow import (
     WORKFLOW_VIDEO_EFFECT,
     camera_motion_enabled,
     image_progress_for_stage,
+    image_progress_heading,
     image_stage_for_status,
+    moving_effect_stage_label,
     normalize_effect_workflow,
     plan_generation,
     preview_html,
@@ -1703,11 +1705,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             percent = image_progress_for_stage(stage)
         percent = clamp_progress(percent)
         state["image_progress"] = percent
+        heading = image_progress_heading(stage, moving=bool(state.get("moving")))
         apply_styled_progress(
             items,
             "Image",
             percent,
-            f"Image Generation (Nano Banana)  ·  {progress_status_label(stage, elapsed_seconds(), percent)}",
+            f"{heading}  ·  {progress_status_label(stage, elapsed_seconds(), percent)}",
         )
 
     def refresh_video_progress(task=None, stage=None, percent=None, prefix=None):
@@ -1878,6 +1881,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             except Exception:
                 pass
         state["stage"] = stage
+        state["moving"] = False
         if percent >= 100:
             refresh_video_progress(stage=stage, percent=100)
             refresh_image_progress(stage="Done", percent=100)
@@ -1907,7 +1911,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 status = str(task.get("stageLabel") or task.get("status") or "processing")
                 if state["tab"] == TAB_EFFECTS:
                     image_stage = image_stage_for_status(task, moving=bool(state.get("moving")))
+                    previous_stage = state.get("image_stage")
                     refresh_image_progress(stage=image_stage)
+                    if image_stage and image_stage != previous_stage:
+                        log(image_stage)
                     if task.get("status") not in {None, "awaiting_preview"} and (
                         task.get("videoUrl") or str(task.get("stage") or "") in {"4", "rendering"} or "render" in status.lower()
                     ):
@@ -2157,11 +2164,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 folder = os.path.join(bridge.output_dir(), "frames")
 
                 if plan.get("moving_effect") or plan.get("moving_twilight"):
-                    stage_label = (
-                        "Generating daytime camera move"
-                        if request["preset"] == "day-to-night"
-                        else "Generating camera move"
-                    )
+                    stage_label = moving_effect_stage_label(1)
                     state["events"].put(("progress", {"status": "processing", "stage": 1, "stageLabel": stage_label, "progress": 8}))
                     result = client.generate(
                         start_path=start_path,
@@ -2237,7 +2240,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     state["events"].put(("error", (error, traceback.format_exc())))
 
         log("Submitting generation...")
-        refresh_image_progress(stage="Grabbing frames", percent=12)
+        if state.get("moving"):
+            refresh_image_progress(stage=moving_effect_stage_label(1), percent=8)
+        else:
+            refresh_image_progress(stage="Grabbing frames", percent=12)
         start_worker(worker)
 
     def approve_preview(_event=None):

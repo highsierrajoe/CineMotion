@@ -12,7 +12,7 @@ const {
 } = require('./config');
 const { prepareImage, prepareImageFromBuffer } = require('./image');
 const { buildCameraPrompt, resolveMoveId, CAMERA_MOVES } = require('./prompts/cameraMoves');
-const { buildTransitionPrompt, buildEndFramePrompt, normalizeSeasonPair } = require('./prompts/transitions');
+const { buildMovingTransitionPrompt, buildEndFramePrompt, normalizeSeasonPair } = require('./prompts/transitions');
 const { withNegativeCues } = require('./cameraControl');
 const { extractFirstAndLastFrames, FfmpegError } = require('./ffmpeg');
 const { KlingError } = require('./providers/kling');
@@ -29,17 +29,17 @@ const CAMERA_MOVE_IDS = new Set(CAMERA_MOVES.map((move) => move.id));
 const MOVING_MOTIONS = new Set([...CAMERA_MOVE_IDS, 'orbit-left']);
 
 const STAGES = {
-  1: { stage: 1, stageLabel: 'Generating daytime camera move', progress: 8 },
-  2: { stage: 2, stageLabel: 'Extracting start & end frames', progress: 42 },
-  3: { stage: 3, stageLabel: 'Converting end frame to twilight', progress: 54 },
-  4: { stage: 4, stageLabel: 'Rendering moving twilight timelapse', progress: 70 },
+  1: { stage: 1, stageLabel: 'Stage 1/4 · Camera Move Video (Kling)', progress: 8 },
+  2: { stage: 2, stageLabel: 'Stage 2/4 · Extracting First & Last Frames', progress: 42 },
+  3: { stage: 3, stageLabel: 'Stage 3/4 · AI End Frame (Nano Banana)', progress: 54 },
+  4: { stage: 4, stageLabel: 'Stage 4/4 · Final AI Effect Video (Kling)', progress: 70 },
 };
 
 const GENERIC_STAGES = {
-  1: { stage: 1, stageLabel: 'Generating camera move', progress: 8 },
-  2: { stage: 2, stageLabel: 'Extracting start & end frames', progress: 42 },
-  3: { stage: 3, stageLabel: 'Converting end frame', progress: 54 },
-  4: { stage: 4, stageLabel: 'Rendering AI effect', progress: 70 },
+  1: { stage: 1, stageLabel: 'Stage 1/4 · Camera Move Video (Kling)', progress: 8 },
+  2: { stage: 2, stageLabel: 'Stage 2/4 · Extracting First & Last Frames', progress: 42 },
+  3: { stage: 3, stageLabel: 'Stage 3/4 · AI End Frame (Nano Banana)', progress: 54 },
+  4: { stage: 4, stageLabel: 'Stage 4/4 · Final AI Effect Video (Kling)', progress: 70 },
 };
 
 const PREVIEW_STAGE = {
@@ -382,15 +382,13 @@ function createMovingTwilightOrchestrator(options = {}) {
       const stage4 = selectStage4Settings(settings);
       const transition = params.transition || job.transition || job.pauseParams?.transition || 'day-to-night';
       const seasonPair = normalizeSeasonPair(params.seasonPair || job.seasonPair || job.pauseParams?.seasonPair);
-      const twilightPrompt = (params.prompt && String(params.prompt).trim())
-        || (job.prompt && String(job.prompt).trim())
-        || buildTransitionPrompt({
-          transition,
-          duration: stage4.duration,
-          seasonPair,
-          customPrompt: params.customPrompt || job.customPrompt,
-          hasEndFrame: true,
-        });
+      const twilightPrompt = buildMovingTransitionPrompt({
+        transition,
+        timelapseMotion: params.timelapseMotion || job.timelapseMotion,
+        duration: stage4.duration,
+        seasonPair,
+        customPrompt: params.customPrompt || job.customPrompt,
+      });
       setStage(jobId, 4, {
         stage4Model: stage4.model,
         previewReady: false,

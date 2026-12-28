@@ -143,6 +143,8 @@ class TimelapseMotionUiTests(unittest.TestCase):
         self.assertIn("timelapse_motion", source)
         self.assertIn("stageLabel", source)
         self.assertIn("cancel_active_job", source)
+        self.assertIn("image_progress_heading", source)
+        self.assertIn("moving_effect_stage_label", source)
 
     def test_pipeline_stage_progress_is_honored_even_at_fifty_percent(self):
         value = estimate_display_progress(
@@ -192,8 +194,31 @@ class TimelapseMotionClientTests(unittest.TestCase):
                 on_progress=progress.append,
             )
         self.assertEqual(posted["fields"]["timelapseMotion"], "dolly-forward")
+        self.assertNotIn("prompt", posted["fields"])
         self.assertEqual(result["videoUrl"], "https://cdn/video.mp4")
         self.assertTrue(any(item.get("stageLabel") == "Generating daytime camera move" for item in progress))
+
+    def test_static_effect_still_sends_transition_prompt(self):
+        client = CineMotionClient(backend_url="https://backend.test")
+        posted = {}
+
+        def fake_backend(method, path, fields=None, files=None, json_body=None):
+            if method == "POST":
+                posted["fields"] = fields
+                return {"jobId": "job-static", "status": "processing", "progress": 12}
+            return {"status": "completed", "videoUrl": "https://cdn/video.mp4", "progress": 100}
+
+        with mock.patch.object(client, "_backend", side_effect=fake_backend):
+            client.generate(
+                "start.jpg",
+                feature="transition",
+                transition="day-to-night",
+                workflow="generated-end-frame",
+                timelapse_motion="none",
+            )
+        self.assertIn("prompt", posted["fields"])
+        self.assertIn("day-to-night", posted["fields"]["prompt"].lower())
+        self.assertEqual(posted["fields"]["timelapseMotion"], "none")
 
     def test_direct_mode_requires_backend_for_moving_twilight(self):
         previous = os.environ.pop("CINEMOTION_API_URL", None)

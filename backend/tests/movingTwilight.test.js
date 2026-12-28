@@ -264,6 +264,56 @@ describe('moving twilight orchestrator', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('builds a moving Stage 4 prompt even when the client sends a static prompt', async () => {
+    const { job, calls, dir } = await runPipeline({
+      prompt: 'Keep camera position, framing, architecture, and object placement locked. No camera drift.',
+      timelapseMotion: 'dolly-forward',
+      customPrompt: 'Keep the oak tree unchanged.',
+    });
+    assert.equal(job.status, 'completed');
+    const creates = calls.filter((item) => item.type === 'create');
+    const stage4Prompt = creates[1].params.prompt;
+    assert.match(stage4Prompt, /dolly push-in/i);
+    assert.match(stage4Prompt, /smoothly glide the camera continuously/i);
+    assert.match(stage4Prompt, /oak tree unchanged/i);
+    assert.doesNotMatch(stage4Prompt, /Keep camera position, framing/);
+    assert.doesNotMatch(stage4Prompt, /locked/i);
+    assert.doesNotMatch(stage4Prompt, /no camera drift/i);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('sends the extracted last day frame to Nano Banana and interpolates first frame to the AI end frame', async () => {
+    const { job, calls, dir } = await runPipeline({
+      prompt: 'Keep camera position, framing locked.',
+      timelapseMotion: 'orbit-counter',
+    });
+    assert.equal(job.status, 'completed');
+
+    const sequence = calls.map((item) => {
+      if (item.type === 'create') return item.params.endImage ? 'create-final' : 'create-move';
+      return item.type;
+    });
+    assert.deepEqual(sequence, ['create-move', 'wait', 'extract', 'endFrame', 'create-final', 'wait']);
+
+    const startB64 = (await fs.readFile(path.join(dir, 'start.jpg'))).toString('base64');
+    const firstB64 = (await fs.readFile(path.join(dir, 'extracted-first.jpg'))).toString('base64');
+    const lastB64 = (await fs.readFile(path.join(dir, 'extracted-last.jpg'))).toString('base64');
+    const twilightB64 = (await fs.readFile(path.join(dir, 'twilight.jpg'))).toString('base64');
+
+    const creates = calls.filter((item) => item.type === 'create');
+    assert.equal(creates[0].params.startImage, startB64);
+    assert.equal(creates[0].params.endImage, undefined);
+
+    const endFrame = calls.find((item) => item.type === 'endFrame');
+    assert.equal(endFrame.params.startImage.base64, lastB64);
+    assert.notEqual(endFrame.params.startImage.base64, startB64);
+
+    assert.equal(creates[1].params.startImage, firstB64);
+    assert.equal(creates[1].params.endImage, twilightB64);
+    assert.match(creates[1].params.prompt, /orbit|counter-clockwise/i);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
   it('forwards a custom duration to both Kling stages', async () => {
     const { job, calls, dir } = await runPipeline({ resolution: '720p', duration: 7 });
     const creates = calls.filter((item) => item.type === 'create');
