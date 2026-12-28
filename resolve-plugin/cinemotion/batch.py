@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .kling import GenerationCancelled, raise_if_stopped
-from .resolve_bridge import clip_file_path, is_still_clip
+from .resolve_bridge import clip_file_path, is_still_clip, is_video_clip, video_mark_range
 
 
 def collect_batch_stills(bridge, folder):
@@ -18,8 +18,37 @@ def collect_batch_stills(bridge, folder):
             "name": getattr(clip, "GetName", lambda: path)(),
             "path": path,
             "clip": clip,
+            "kind": "still",
         })
     return stills
+
+
+def collect_batch_videos(bridge, folder):
+    videos = []
+    clips = []
+    if folder is not None:
+        getter = getattr(bridge, "videos_in_folder", None)
+        clips = getter(folder) if callable(getter) else (folder.GetClipList() if hasattr(folder, "GetClipList") else [])
+    for clip in clips:
+        if not is_video_clip(clip):
+            continue
+        path = clip_file_path(clip)
+        marks = None
+        getter = getattr(clip, "GetMarkInOut", None)
+        if callable(getter):
+            try:
+                marks = video_mark_range(getter() or {})
+            except Exception:
+                marks = None
+        videos.append({
+            "name": getattr(clip, "GetName", lambda: path or "clip")(),
+            "path": path,
+            "clip": clip,
+            "kind": "video",
+            "in_frame": marks[0] if marks else None,
+            "out_frame": marks[1] if marks else None,
+        })
+    return videos
 
 
 def batch_progress_label(index, total):

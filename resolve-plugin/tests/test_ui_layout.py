@@ -111,8 +111,12 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("Tabs", ids)
         self.assertIn("Stack", ids)
         self.assertIn("Move", ids)
+        self.assertIn("EffectsWorkflow", ids)
+        self.assertIn("EffectsMove", ids)
         self.assertIn("EffectPreset", ids)
         self.assertIn("CustomPrompt", ids)
+        self.assertNotIn("Season", ids)
+        self.assertNotIn("Season Pair", labels)
         self.assertIn("PreviewCheck", ids)
         self.assertIn("PreviewStart", ids)
         self.assertIn("PreviewEnd", ids)
@@ -122,7 +126,7 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("ImageFill", ids)
         self.assertIn("VideoFill", ids)
         self.assertIn("EffectsVideoFill", ids)
-        self.assertIn("Camera Motion", labels)
+        self.assertIn("Camera Move", labels)
         self.assertNotIn("Grab Frames", labels)
 
     def test_run_ui_tracks_tab_index_in_python_state(self):

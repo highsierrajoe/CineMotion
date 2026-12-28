@@ -103,8 +103,8 @@ class GenerationControlTests(unittest.TestCase):
             "Close": FakeWidget(True),
             "Move": FakeWidget(True),
             "EffectPreset": FakeWidget(True),
-            "TimelapseMotion": FakeWidget(True),
-            "Season": FakeWidget(True),
+            "EffectsMove": FakeWidget(True),
+            "EffectsWorkflow": FakeWidget(True),
             "Duration": FakeWidget(True),
             "Resolution": FakeWidget(True),
             "Mode": FakeWidget(True),
@@ -138,9 +138,10 @@ class ResolveUiHelperTests(unittest.TestCase):
     def test_duration_spin_attrs_keep_value_and_minimum_size(self):
         attrs = duration_spin_attrs()
         self.assertEqual(attrs["Value"], 3)
-        self.assertEqual(attrs["Suffix"], " s")
+        self.assertEqual(attrs["Suffix"], "")
         self.assertEqual(attrs["MinimumSize"], DURATION_SPIN_MIN_SIZE)
-        self.assertGreaterEqual(attrs["MinimumSize"][0], 72)
+        self.assertEqual(attrs["MinimumSize"], [58, 28])
+        self.assertLessEqual(attrs["MaximumSize"][0], 68)
 
     def test_window_creation_attrs_include_geometry_and_minimum_size(self):
         attrs = window_creation_attrs()

@@ -18,7 +18,8 @@ from .prompts import (
     MOVING_TWILIGHT_BACKEND_REQUIRED,
     build_prompt,
     end_frame_prompt,
-    is_moving_twilight,
+    is_moving_effect,
+    normalize_camera_move,
     normalize_timelapse_motion,
 )
 
@@ -91,16 +92,20 @@ class CineMotionClient:
         self.last_end_frame_provider = None
         self.last_job_id = None
         raise_if_stopped(should_stop)
-        motion = normalize_timelapse_motion(timelapse_motion) if timelapse_motion not in (None, "") else None
-        if timelapse_motion not in (None, "") and motion is None:
-            raise RuntimeError("Camera Motion must be Dolly Forward, Orbit Left, or Static (No Motion).")
+        motion = None
+        if timelapse_motion not in (None, ""):
+            motion = normalize_camera_move(timelapse_motion)
+            if motion is None:
+                motion = normalize_timelapse_motion(timelapse_motion)
+            if motion is None:
+                raise RuntimeError("Camera Move must be a supported move or Static (No Motion).")
         if self.backend_url:
             return self._generate_via_backend(
                 start_path, end_path, feature, duration, resolution, mode, model,
                 movement, transition, season_pair, workflow, custom_prompt, prompt, on_progress,
                 should_stop, motion, pause_for_preview,
             )
-        if is_moving_twilight(feature, transition, motion or "none", bool(end_path)):
+        if is_moving_effect(feature, transition, motion or "none", bool(end_path)):
             raise RuntimeError(MOVING_TWILIGHT_BACKEND_REQUIRED)
         return self._generate_via_kling(
             start_path, end_path, feature, duration, resolution, model,
@@ -132,7 +137,7 @@ class CineMotionClient:
             "workflow": workflow,
             "customPrompt": custom_prompt,
         }
-        if feature == "transition" and transition == "day-to-night":
+        if feature == "transition" and timelapse_motion not in (None, ""):
             fields["timelapseMotion"] = timelapse_motion or "none"
         if pause_for_preview:
             fields["pauseForPreview"] = "true"

@@ -46,6 +46,8 @@ class FakeTimeline:
         self.marks = {"video": {"in": 10, "out": 40}}
         self.selected = [FakeClip(10, 20), FakeClip(30, 50)]
         self.fps = "24"
+        self.current_frame = 0
+        self.current_item = None
 
     def GetStartTimecode(self):
         return "01:00:00:00"
@@ -62,6 +64,15 @@ class FakeTimeline:
 
     def GetSetting(self, key):
         return self.fps if key == "timelineFrameRate" else None
+
+    def GetCurrentFrame(self):
+        return self.current_frame
+
+    def GetStartFrame(self):
+        return 0
+
+    def GetCurrentVideoItem(self):
+        return self.current_item
 
 
 class FakeMediaPool:

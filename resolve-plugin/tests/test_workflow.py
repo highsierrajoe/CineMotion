@@ -5,9 +5,13 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 
+from cinemotion.prompts import EFFECT_PRESET_LABELS, normalize_effect_preset, season_pair_for_preset
 from cinemotion.workflow import (
     TAB_CAMERA,
     TAB_EFFECTS,
+    WORKFLOW_IMAGE_MOVE_EFFECT,
+    WORKFLOW_STATIC_EFFECT,
+    WORKFLOW_VIDEO_EFFECT,
     camera_motion_enabled,
     custom_prompt_required,
     image_progress_for_stage,
@@ -25,23 +29,31 @@ VIDEO = {"kind": "timeline-clip", "type": "video", "still": False, "name": "A001
 
 
 class WorkflowStateTests(unittest.TestCase):
-    def test_camera_motion_enabled_only_for_still_sunset(self):
-        self.assertTrue(camera_motion_enabled(STILL, "Sunset / Twilight Timelapse"))
-        self.assertFalse(camera_motion_enabled(VIDEO, "day-to-night"))
-        self.assertFalse(camera_motion_enabled(STILL, "virtual-staging"))
+    def test_camera_motion_enabled_for_image_camera_effect_workflow(self):
+        self.assertTrue(camera_motion_enabled(workflow=WORKFLOW_IMAGE_MOVE_EFFECT))
+        self.assertFalse(camera_motion_enabled(workflow=WORKFLOW_VIDEO_EFFECT))
+        self.assertFalse(camera_motion_enabled(workflow=WORKFLOW_STATIC_EFFECT))
+        self.assertTrue(camera_motion_enabled(STILL, "virtual-staging"))
 
-    def test_season_dropdown_only_for_season_preset(self):
-        self.assertTrue(season_enabled("Season Change"))
+    def test_season_pair_dropdown_is_removed(self):
+        self.assertFalse(season_enabled("Season Change (Summer → Autumn)"))
         self.assertFalse(season_enabled("Pond Fill"))
+        self.assertIn("Season Change (Summer → Autumn)", EFFECT_PRESET_LABELS)
+        self.assertIn("Season Change (Autumn → Winter)", EFFECT_PRESET_LABELS)
+        self.assertIn("Season Change (Winter → Spring)", EFFECT_PRESET_LABELS)
+        self.assertIn("Season Change (Spring → Summer)", EFFECT_PRESET_LABELS)
+        self.assertEqual(normalize_effect_preset("Season Change (Winter → Spring)"), "seasons")
+        self.assertEqual(season_pair_for_preset("Season Change (Winter → Spring)"), "winter-to-spring")
 
     def test_custom_prompt_required_for_custom_preset(self):
         self.assertTrue(custom_prompt_required("Custom"))
         self.assertFalse(custom_prompt_required("day-to-night"))
 
-    def test_moving_twilight_skips_video_clips_that_already_have_motion(self):
-        self.assertTrue(uses_moving_twilight(STILL, "day-to-night", "Dolly Forward"))
-        self.assertFalse(uses_moving_twilight(VIDEO, "day-to-night", "Dolly Forward"))
-        self.assertFalse(uses_moving_twilight(STILL, "day-to-night", "Static (No Motion)"))
+    def test_moving_effect_runs_for_stills_with_any_camera_move(self):
+        self.assertTrue(uses_moving_twilight(STILL, "day-to-night", "dolly-forward"))
+        self.assertTrue(uses_moving_twilight(STILL, "virtual-staging", "crane-up"))
+        self.assertFalse(uses_moving_twilight(VIDEO, "day-to-night", "dolly-forward"))
+        self.assertFalse(uses_moving_twilight(STILL, "day-to-night", "none"))
 
     def test_preview_html_uses_file_uri_and_fixed_width(self):
         html = preview_html("/tmp/end.jpg", width=270)
@@ -68,6 +80,27 @@ class WorkflowStateTests(unittest.TestCase):
         self.assertEqual(plan["custom_prompt"], "Make it snowy dusk.")
         with self.assertRaises(ValueError):
             plan_generation(TAB_EFFECTS, STILL, "custom", "none", custom_prompt="")
+
+    def test_plan_three_effect_workflows(self):
+        moving = plan_generation(
+            TAB_EFFECTS, STILL, "Virtual Staging", "crane-up",
+            workflow_mode=WORKFLOW_IMAGE_MOVE_EFFECT,
+        )
+        self.assertTrue(moving["moving_effect"])
+        self.assertEqual(moving["timelapse_motion"], "crane-up")
+        video = plan_generation(
+            TAB_EFFECTS, VIDEO, "Pond Fill", "dolly-forward",
+            workflow_mode=WORKFLOW_VIDEO_EFFECT,
+        )
+        self.assertFalse(video["moving_effect"])
+        self.assertTrue(video["use_clip_motion"])
+        static = plan_generation(
+            TAB_EFFECTS, STILL, "Season Change (Summer → Autumn)", "dolly-forward",
+            workflow_mode=WORKFLOW_STATIC_EFFECT,
+        )
+        self.assertFalse(static["moving_effect"])
+        self.assertEqual(static["transition"], "seasons")
+        self.assertEqual(static["season_pair"], "summer-to-autumn")
 
     def test_image_and_video_stage_mapping(self):
         self.assertEqual(

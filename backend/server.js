@@ -36,6 +36,7 @@ const {
   createMovingTwilightOrchestrator,
   normalizeTimelapseMotion,
   requestedTimelapseMotion,
+  isMovingEffectRequest,
   isMovingTwilightRequest,
   truthyFlag,
 } = require('./src/movingTwilight');
@@ -261,7 +262,7 @@ async function handleGenerateVideo(req, res) {
     const timelapseMotion = normalizeTimelapseMotion(rawMotion);
     if (rawMotion != null && String(rawMotion).trim() !== '' && timelapseMotion == null) {
       return res.status(400).json({
-        error: 'timelapseMotion must be none, dolly-forward, or orbit-counter.',
+        error: 'timelapseMotion must be none or a supported camera move.',
       });
     }
     const hasUploadedEndImage = Boolean(req.files?.endImage?.[0] || req.body.endImageUrl);
@@ -291,7 +292,7 @@ async function handleGenerateVideo(req, res) {
     }
 
     const transition = req.body.transition || req.body.movement;
-    if (isMovingTwilightRequest({
+    if (isMovingEffectRequest({
       feature,
       transition,
       timelapseMotion,
@@ -303,19 +304,29 @@ async function handleGenerateVideo(req, res) {
         prompt,
         customPrompt: req.body.customPrompt,
         timelapseMotion,
+        transition,
+        seasonPair: req.body.seasonPair,
         settings,
         pauseForPreview,
+      });
+      const twilight = isMovingTwilightRequest({
+        feature,
+        transition,
+        timelapseMotion,
+        hasEndImage: Boolean(endImage),
       });
       return res.json({
         jobId: job.id,
         status: job.status,
-        message: 'Moving twilight timelapse started',
+        message: twilight ? 'Moving twilight timelapse started' : 'Camera-move AI effect started',
         settings: job.settings,
         pipeline: job.pipeline,
         stage: job.stage,
         stageLabel: job.stageLabel,
         progress: job.progress,
         timelapseMotion,
+        transition: job.transition,
+        seasonPair: job.seasonPair,
         pauseForPreview,
       });
     }

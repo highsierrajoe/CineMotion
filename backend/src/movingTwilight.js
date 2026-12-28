@@ -11,8 +11,8 @@ const {
   normalizeResolution,
 } = require('./config');
 const { prepareImage, prepareImageFromBuffer } = require('./image');
-const { buildCameraPrompt } = require('./prompts/cameraMoves');
-const { buildTransitionPrompt, buildEndFramePrompt } = require('./prompts/transitions');
+const { buildCameraPrompt, resolveMoveId, CAMERA_MOVES } = require('./prompts/cameraMoves');
+const { buildTransitionPrompt, buildEndFramePrompt, normalizeSeasonPair } = require('./prompts/transitions');
 const { withNegativeCues } = require('./cameraControl');
 const { extractFirstAndLastFrames, FfmpegError } = require('./ffmpeg');
 const { KlingError } = require('./providers/kling');
@@ -25,13 +25,21 @@ const TIMELAPSE_MOTIONS = [
   { id: 'orbit-counter', name: 'Orbit Left' },
 ];
 
-const MOVING_MOTIONS = new Set(['dolly-forward', 'orbit-counter']);
+const CAMERA_MOVE_IDS = new Set(CAMERA_MOVES.map((move) => move.id));
+const MOVING_MOTIONS = new Set([...CAMERA_MOVE_IDS, 'orbit-left']);
 
 const STAGES = {
   1: { stage: 1, stageLabel: 'Generating daytime camera move', progress: 8 },
   2: { stage: 2, stageLabel: 'Extracting start & end frames', progress: 42 },
   3: { stage: 3, stageLabel: 'Converting end frame to twilight', progress: 54 },
   4: { stage: 4, stageLabel: 'Rendering moving twilight timelapse', progress: 70 },
+};
+
+const GENERIC_STAGES = {
+  1: { stage: 1, stageLabel: 'Generating camera move', progress: 8 },
+  2: { stage: 2, stageLabel: 'Extracting start & end frames', progress: 42 },
+  3: { stage: 3, stageLabel: 'Converting end frame', progress: 54 },
+  4: { stage: 4, stageLabel: 'Rendering AI effect', progress: 70 },
 };
 
 const PREVIEW_STAGE = {
@@ -58,10 +66,16 @@ class CancellationError extends Error {
 function normalizeTimelapseMotion(value) {
   const raw = String(value == null ? '' : value).trim().toLowerCase();
   if (!raw) return 'none';
-  if (raw === 'none' || raw === 'static' || raw === 'static-no-motion') return 'none';
+  if (raw === 'none' || raw === 'static' || raw === 'static-no-motion' || raw === 'static (no motion)') return 'none';
   if (raw === 'dolly-forward' || raw === 'dolly forward') return 'dolly-forward';
   if (raw === 'orbit-counter' || raw === 'orbit-left' || raw === 'orbit left') return 'orbit-counter';
+  const resolved = resolveMoveId(raw.replace(/\s+/g, '-'));
+  if (CAMERA_MOVE_IDS.has(resolved)) return resolved;
   return null;
+}
+
+function isMovingMotion(timelapseMotion) {
+  return Boolean(timelapseMotion) && timelapseMotion !== 'none' && MOVING_MOTIONS.has(timelapseMotion);
 }
 
 function requestedTimelapseMotion(body = {}) {
@@ -70,11 +84,25 @@ function requestedTimelapseMotion(body = {}) {
     : body.baseMovement;
 }
 
-function isMovingTwilightRequest({ feature, transition, timelapseMotion, hasEndImage }) {
+function isMovingEffectRequest({ feature, timelapseMotion, hasEndImage }) {
   return feature === 'transition'
-    && String(transition || '') === 'day-to-night'
-    && MOVING_MOTIONS.has(timelapseMotion)
+    && isMovingMotion(timelapseMotion)
     && !hasEndImage;
+}
+
+function isMovingTwilightRequest({ feature, transition, timelapseMotion, hasEndImage }) {
+  return isMovingEffectRequest({ feature, timelapseMotion, hasEndImage })
+    && String(transition || '') === 'day-to-night';
+}
+
+function stagesForTransition(transition) {
+  return String(transition || '') === 'day-to-night' ? STAGES : GENERIC_STAGES;
+}
+
+function pipelineErrorMessage(transition) {
+  return String(transition || '') === 'day-to-night'
+    ? 'Moving twilight timelapse failed'
+    : 'Camera-move AI effect failed';
 }
 
 function isDraftResolution(resolution, mode) {
@@ -138,9 +166,9 @@ function selectStage4Settings({ resolution, mode, duration } = {}) {
   };
 }
 
-function errorDetails(error) {
+function errorDetails(error, fallback = 'Moving twilight timelapse failed') {
   return {
-    error: error?.message || 'Moving twilight timelapse failed',
+    error: error?.message || fallback,
     errorCode: error?.code || null,
     errorStatus: error?.status || 500,
     errorModel: error?.model || null,
@@ -179,7 +207,9 @@ function createMovingTwilightOrchestrator(options = {}) {
   }
 
   function setStage(jobId, stageNumber, extra = {}) {
-    const stage = STAGES[stageNumber];
+    const job = jobs.get(jobId);
+    const stages = stagesForTransition(job?.transition || extra.transition);
+    const stage = stages[stageNumber];
     return jobs.update(jobId, {
       status: 'processing',
       stage: stage.stage,
@@ -211,12 +241,19 @@ function createMovingTwilightOrchestrator(options = {}) {
       await fs.mkdir(workDir, { recursive: true });
       assertNotCancelled(jobId);
 
+      const transition = params.transition || jobs.get(jobId)?.transition || 'day-to-night';
+      const seasonPair = normalizeSeasonPair(params.seasonPair || jobs.get(jobId)?.seasonPair);
       const stage1 = selectStage1Settings(params.settings || {});
       const cameraPrompt = withNegativeCues(buildCameraPrompt({
         movement: params.timelapseMotion,
         duration: stage1.duration,
       }));
-      setStage(jobId, 1, { stage1Model: stage1.model, stage1Resolution: stage1.resolution });
+      setStage(jobId, 1, {
+        stage1Model: stage1.model,
+        stage1Resolution: stage1.resolution,
+        transition,
+        seasonPair,
+      });
       const createdMove = await kling.createImageToVideo({
         startImage: params.startImage.base64,
         prompt: cameraPrompt,
@@ -242,7 +279,8 @@ function createMovingTwilightOrchestrator(options = {}) {
 
       setStage(jobId, 3);
       const endPrompt = buildEndFramePrompt({
-        transition: 'day-to-night',
+        transition,
+        seasonPair,
         customPrompt: params.customPrompt,
       });
       const generated = await endFrames.generate({
@@ -279,6 +317,8 @@ function createMovingTwilightOrchestrator(options = {}) {
           prompt: params.prompt,
           customPrompt: params.customPrompt,
           settings: params.settings || {},
+          transition,
+          seasonPair,
         },
       });
       assertNotCancelled(jobId);
@@ -302,12 +342,14 @@ function createMovingTwilightOrchestrator(options = {}) {
         customPrompt: params.customPrompt,
         settings: params.settings || {},
         endFrameProvider: generated.provider,
+        transition,
+        seasonPair,
       });
     } catch (error) {
       const cancelled = error instanceof CancellationError || jobs.get(jobId)?.cancelled;
       const details = cancelled
         ? { error: 'Generation stopped', errorCode: 'cancelled', errorStatus: 499 }
-        : errorDetails(error);
+        : errorDetails(error, pipelineErrorMessage(params.transition));
       jobs.update(jobId, {
         status: 'failed',
         progress: jobs.get(jobId)?.progress || 0,
@@ -338,11 +380,14 @@ function createMovingTwilightOrchestrator(options = {}) {
         || await prepareFromPath(job.twilightFramePath);
       const settings = params.settings || job.pauseParams?.settings || job.settings || {};
       const stage4 = selectStage4Settings(settings);
+      const transition = params.transition || job.transition || job.pauseParams?.transition || 'day-to-night';
+      const seasonPair = normalizeSeasonPair(params.seasonPair || job.seasonPair || job.pauseParams?.seasonPair);
       const twilightPrompt = (params.prompt && String(params.prompt).trim())
         || (job.prompt && String(job.prompt).trim())
         || buildTransitionPrompt({
-          transition: 'day-to-night',
+          transition,
           duration: stage4.duration,
+          seasonPair,
           customPrompt: params.customPrompt || job.customPrompt,
           hasEndFrame: true,
         });
@@ -362,7 +407,7 @@ function createMovingTwilightOrchestrator(options = {}) {
         endImage: twilightFrame.base64,
         prompt: twilightPrompt,
         feature: 'transition',
-        movement: 'day-to-night',
+        movement: transition,
         aspectRatio: settings.aspectRatio,
         ...stage4,
       });
@@ -372,7 +417,7 @@ function createMovingTwilightOrchestrator(options = {}) {
       });
       const finalTask = await waitForKling(jobId, createdFinal.taskId, createdFinal.model || stage4.model, 70, 28);
       if (finalTask.status !== 'completed' || !finalTask.videoUrl) {
-        throw new KlingError(finalTask.error || 'Moving twilight timelapse generation failed', { status: 502 });
+        throw new KlingError(finalTask.error || `${pipelineErrorMessage(transition)}`, { status: 502 });
       }
       assertNotCancelled(jobId);
 
@@ -380,7 +425,7 @@ function createMovingTwilightOrchestrator(options = {}) {
         status: 'completed',
         progress: 100,
         stage: 4,
-        stageLabel: 'Rendering moving twilight timelapse',
+        stageLabel: stagesForTransition(transition)[4].stageLabel,
         videoUrl: finalTask.videoUrl,
         error: null,
         previewReady: false,
@@ -389,7 +434,7 @@ function createMovingTwilightOrchestrator(options = {}) {
       const cancelled = error instanceof CancellationError || jobs.get(jobId)?.cancelled;
       const details = cancelled
         ? { error: 'Generation stopped', errorCode: 'cancelled', errorStatus: 499 }
-        : errorDetails(error);
+        : errorDetails(error, pipelineErrorMessage(job?.transition));
       jobs.update(jobId, {
         status: 'failed',
         progress: jobs.get(jobId)?.progress || 0,
@@ -420,7 +465,8 @@ function createMovingTwilightOrchestrator(options = {}) {
     const lastDayFrame = await prepareFromPath(job.lastDayFramePath);
     const nextCustom = customPrompt != null ? customPrompt : job.customPrompt;
     const endPrompt = buildEndFramePrompt({
-      transition: 'day-to-night',
+      transition: job.transition || 'day-to-night',
+      seasonPair: job.seasonPair,
       customPrompt: nextCustom,
     });
     setStage(jobId, 3);
@@ -474,6 +520,8 @@ function createMovingTwilightOrchestrator(options = {}) {
       customPrompt: job.customPrompt,
       settings: job.pauseParams?.settings || job.settings || {},
       endFrameProvider: job.endFrameProvider,
+      transition: job.transition,
+      seasonPair: job.seasonPair,
     });
     job.pending = pending;
     return jobs.get(jobId);
@@ -488,6 +536,9 @@ function createMovingTwilightOrchestrator(options = {}) {
   }
 
   function start(params) {
+    const transition = params.transition || 'day-to-night';
+    const seasonPair = normalizeSeasonPair(params.seasonPair);
+    const stages = stagesForTransition(transition);
     const job = jobs.create({
       id: params.id || crypto.randomUUID(),
       provider: 'kling',
@@ -495,10 +546,12 @@ function createMovingTwilightOrchestrator(options = {}) {
       status: 'processing',
       progress: 4,
       stage: 1,
-      stageLabel: STAGES[1].stageLabel,
+      stageLabel: stages[1].stageLabel,
       prompt: params.prompt,
       feature: 'transition',
-      movement: 'day-to-night',
+      movement: transition,
+      transition,
+      seasonPair,
       timelapseMotion: params.timelapseMotion,
       settings: params.settings || {},
       videoUrl: null,
@@ -525,14 +578,19 @@ function createMovingTwilightOrchestrator(options = {}) {
 module.exports = {
   TIMELAPSE_MOTIONS,
   MOVING_MOTIONS,
+  CAMERA_MOVE_IDS,
   STAGES,
+  GENERIC_STAGES,
   PREVIEW_STAGE,
   truthyFlag,
   CancellationError,
   FfmpegError,
   normalizeTimelapseMotion,
   requestedTimelapseMotion,
+  isMovingMotion,
+  isMovingEffectRequest,
   isMovingTwilightRequest,
+  stagesForTransition,
   selectStage1Settings,
   selectStage4Settings,
   createMovingTwilightOrchestrator,
