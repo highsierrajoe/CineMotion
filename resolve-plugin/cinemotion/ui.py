@@ -416,6 +416,7 @@ DURATION_SPIN_MAX_SIZE = DURATION_LINE_MAX_SIZE
 CAMERA_MOVE_COMBO_MIN_SIZE = [220, 28]
 CAMERA_MOVE_COMBO_MAX_SIZE = [248, 32]
 PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
+DIM_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #666666;"
 SECTION_LABEL_STYLESHEET = (
     "background: transparent; border: none; padding: 0; "
     "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;"
@@ -433,12 +434,18 @@ QComboBox, QLineEdit, QTextEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
   border-radius: 3px; padding: 3px 6px;
 }
+QComboBox:disabled, QLineEdit:disabled, QTextEdit:disabled {
+  background-color: #1e1e1e; color: #666666; border-color: #2b2b2b;
+}
 QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
   border-radius: 3px; padding: 5px 10px;
 }
 QPushButton:hover { border-color: #e07a2f; }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+QLabel:disabled { color: #666666; }
 QCheckBox { color: #ececec; background: transparent; border: none; }
+QCheckBox:disabled { color: #666666; }
 QTabBar::tab {
   background: #252525; color: #cfcfcf; padding: 6px 12px; border: 1px solid #3a3a3a;
 }
@@ -455,6 +462,8 @@ QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
   border-radius: 3px; padding: 5px 10px;
 }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+QLabel:disabled { color: #666666; }
 """
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
 IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
@@ -541,6 +550,32 @@ def set_widget_enabled(widget, enabled):
         widget["Enabled"] = bool(enabled)
     except Exception:
         pass
+
+
+def set_widget_stylesheet(widget, stylesheet):
+    if widget is None:
+        return False
+    try:
+        widget.StyleSheet = stylesheet
+        return True
+    except Exception:
+        try:
+            widget["StyleSheet"] = stylesheet
+            return True
+        except Exception:
+            return False
+
+
+def camera_move_label_stylesheet(enabled):
+    return PLAIN_LABEL_STYLESHEET if enabled else DIM_LABEL_STYLESHEET
+
+
+def apply_camera_move_enabled(items, combo_id, label_id, enabled):
+    enabled = bool(enabled)
+    set_widget_enabled(_item(items, combo_id), enabled)
+    set_widget_enabled(_item(items, label_id), enabled)
+    set_widget_stylesheet(_item(items, label_id), camera_move_label_stylesheet(enabled))
+    return enabled
 
 
 def set_widget_hidden(widget, hidden):
@@ -1707,8 +1742,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         running = state["running"] or state["previewing"]
         workflow = current_effect_workflow()
         motion_on = (not running) and camera_motion_enabled(workflow=workflow)
-        set_widget_enabled(_item(items, "EffectsMove"), motion_on)
-        set_widget_enabled(_item(items, "EffectsMoveLabel"), motion_on)
+        apply_camera_move_enabled(items, "EffectsMove", "EffectsMoveLabel", motion_on)
         still_mode = still_source_mode(state.get("tab"), workflow)
         set_widget_enabled(_item(items, "BrowseSource"), (not running))
         set_widget_hidden(_item(items, "BrowseSource"), False)
@@ -1727,8 +1761,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         mode = current_batch_mode()
         move_on = (not running) and mode in {BATCH_MODE_CAMERA, BATCH_MODE_IMAGE_MOVE}
         effect_on = (not running) and mode in {BATCH_MODE_IMAGE_MOVE, BATCH_MODE_STATIC, BATCH_MODE_VIDEO}
-        set_widget_enabled(_item(items, "BatchMove"), move_on)
-        set_widget_enabled(_item(items, "BatchMoveLabel"), move_on)
+        apply_camera_move_enabled(items, "BatchMove", "BatchMoveLabel", move_on)
         set_widget_enabled(_item(items, "BatchEffect"), effect_on)
         set_widget_enabled(_item(items, "BatchEffectLabel"), effect_on)
         set_widget_enabled(_item(items, "BatchPrompt"), effect_on)

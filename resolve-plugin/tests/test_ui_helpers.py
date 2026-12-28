@@ -8,16 +8,30 @@ sys.path.insert(0, ROOT)
 from cinemotion.ui import (
     APPEND_TO_TIMELINE_DEFAULT,
     CARD_STYLESHEET,
+    DIM_LABEL_STYLESHEET,
     DURATION_LINE_MIN_SIZE,
+    PLAIN_LABEL_STYLESHEET,
     WINDOW_MIN_SIZE,
+    WINDOW_STYLESHEET,
     append_checkbox_attrs,
     append_log_line,
+    apply_camera_move_enabled,
     duration_line_attrs,
     scroll_log_to_bottom,
     set_generation_controls,
     set_widget_hidden,
     tab_bar_label,
     window_creation_attrs,
+)
+from cinemotion.workflow import (
+    BATCH_MODE_CAMERA,
+    BATCH_MODE_IMAGE_MOVE,
+    BATCH_MODE_STATIC,
+    BATCH_MODE_VIDEO,
+    WORKFLOW_IMAGE_MOVE_EFFECT,
+    WORKFLOW_STATIC_EFFECT,
+    WORKFLOW_VIDEO_EFFECT,
+    camera_motion_enabled,
 )
 
 
@@ -55,6 +69,7 @@ class FakePlainTextLog:
 class FakeWidget:
     def __init__(self, enabled=True):
         self.Enabled = enabled
+        self.StyleSheet = PLAIN_LABEL_STYLESHEET
 
 
 class LogScrollTests(unittest.TestCase):
@@ -148,6 +163,62 @@ class ResolveUiHelperTests(unittest.TestCase):
         self.assertEqual(attrs["ID"], "CineMotionWin")
         self.assertEqual(attrs["MinimumSize"], WINDOW_MIN_SIZE)
         self.assertEqual(len(attrs["Geometry"]), 4)
+
+    def test_window_stylesheet_greys_out_disabled_controls(self):
+        self.assertIn("QComboBox:disabled, QLineEdit:disabled, QTextEdit:disabled", WINDOW_STYLESHEET)
+        self.assertIn("background-color: #1e1e1e; color: #666666; border-color: #2b2b2b;", WINDOW_STYLESHEET)
+        self.assertIn("QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }", WINDOW_STYLESHEET)
+        self.assertIn("QLabel:disabled { color: #666666; }", WINDOW_STYLESHEET)
+
+    def test_camera_move_is_disabled_and_dimmed_for_video_and_static_workflows(self):
+        items = {
+            "EffectsMove": FakeWidget(True),
+            "EffectsMoveLabel": FakeWidget(True),
+            "BatchMove": FakeWidget(True),
+            "BatchMoveLabel": FakeWidget(True),
+        }
+        apply_camera_move_enabled(
+            items,
+            "EffectsMove",
+            "EffectsMoveLabel",
+            camera_motion_enabled(workflow=WORKFLOW_IMAGE_MOVE_EFFECT),
+        )
+        self.assertTrue(items["EffectsMove"].Enabled)
+        self.assertTrue(items["EffectsMoveLabel"].Enabled)
+        self.assertEqual(items["EffectsMoveLabel"].StyleSheet, PLAIN_LABEL_STYLESHEET)
+        self.assertIn("#ececec", items["EffectsMoveLabel"].StyleSheet)
+
+        for workflow in (WORKFLOW_VIDEO_EFFECT, WORKFLOW_STATIC_EFFECT):
+            apply_camera_move_enabled(
+                items,
+                "EffectsMove",
+                "EffectsMoveLabel",
+                camera_motion_enabled(workflow=workflow),
+            )
+            self.assertFalse(items["EffectsMove"].Enabled)
+            self.assertFalse(items["EffectsMoveLabel"].Enabled)
+            self.assertEqual(items["EffectsMoveLabel"].StyleSheet, DIM_LABEL_STYLESHEET)
+            self.assertIn("#666666", items["EffectsMoveLabel"].StyleSheet)
+
+        apply_camera_move_enabled(
+            items,
+            "BatchMove",
+            "BatchMoveLabel",
+            BATCH_MODE_IMAGE_MOVE in {BATCH_MODE_CAMERA, BATCH_MODE_IMAGE_MOVE},
+        )
+        self.assertTrue(items["BatchMove"].Enabled)
+        self.assertEqual(items["BatchMoveLabel"].StyleSheet, PLAIN_LABEL_STYLESHEET)
+
+        for mode in (BATCH_MODE_STATIC, BATCH_MODE_VIDEO):
+            apply_camera_move_enabled(
+                items,
+                "BatchMove",
+                "BatchMoveLabel",
+                mode in {BATCH_MODE_CAMERA, BATCH_MODE_IMAGE_MOVE},
+            )
+            self.assertFalse(items["BatchMove"].Enabled)
+            self.assertFalse(items["BatchMoveLabel"].Enabled)
+            self.assertEqual(items["BatchMoveLabel"].StyleSheet, DIM_LABEL_STYLESHEET)
 
     def test_set_widget_hidden_toggles_preview_panel(self):
         class Panel:
