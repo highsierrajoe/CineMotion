@@ -7,10 +7,17 @@ sys.path.insert(0, ROOT)
 
 from cinemotion.ui import (
     APPEND_TO_TIMELINE_DEFAULT,
+    CARD_STYLESHEET,
+    DURATION_SPIN_MIN_SIZE,
+    WINDOW_MIN_SIZE,
     append_checkbox_attrs,
     append_log_line,
+    duration_spin_attrs,
     scroll_log_to_bottom,
     set_generation_controls,
+    set_widget_hidden,
+    tab_bar_label,
+    window_creation_attrs,
 )
 
 
@@ -117,5 +124,41 @@ class GenerationControlTests(unittest.TestCase):
         self.assertTrue(items["Append"].Enabled)
 
 
+class ResolveUiHelperTests(unittest.TestCase):
+    def test_tab_bar_label_escapes_ampersands(self):
+        self.assertEqual(tab_bar_label("AI Effects & Transitions"), "AI Effects && Transitions")
+        self.assertEqual(tab_bar_label("Batch Bin"), "Batch Bin")
+
+    def test_card_stylesheet_resets_child_labels(self):
+        self.assertIn("QWidget", CARD_STYLESHEET)
+        self.assertIn("QLabel", CARD_STYLESHEET)
+        self.assertIn("background: transparent", CARD_STYLESHEET)
+        self.assertIn("border: none", CARD_STYLESHEET)
+
+    def test_duration_spin_attrs_keep_value_and_minimum_size(self):
+        attrs = duration_spin_attrs()
+        self.assertEqual(attrs["Value"], 3)
+        self.assertEqual(attrs["Suffix"], " s")
+        self.assertEqual(attrs["MinimumSize"], DURATION_SPIN_MIN_SIZE)
+        self.assertGreaterEqual(attrs["MinimumSize"][0], 72)
+
+    def test_window_creation_attrs_include_geometry_and_minimum_size(self):
+        attrs = window_creation_attrs()
+        self.assertEqual(attrs["ID"], "CineMotionWin")
+        self.assertEqual(attrs["MinimumSize"], WINDOW_MIN_SIZE)
+        self.assertEqual(len(attrs["Geometry"]), 4)
+
+    def test_set_widget_hidden_toggles_preview_panel(self):
+        class Panel:
+            Hidden = False
+            Visible = True
+
+        panel = Panel()
+        set_widget_hidden(panel, True)
+        self.assertTrue(panel.Hidden)
+        self.assertFalse(panel.Visible)
+
+
 if __name__ == "__main__":
     unittest.main()
+

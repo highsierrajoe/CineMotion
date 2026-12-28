@@ -54,7 +54,9 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 
 ## UI notes
 
-- The window uses a Resolve-dark three-tab layout: **Camera Motion**, **AI Effects & Transitions**, and **Batch Bin**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. The active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`.
+- The window uses a Resolve-dark three-tab layout: **Camera Motion**, **AI Effects & Transitions**, and **Batch Bin**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. TabBar changes are handled with Fusion's `CurrentChanged` event (`Events: {CurrentChanged: true}`), and the active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`. The TabBar label escapes `&` as `&&` so Qt does not treat it as a mnemonic.
+- The window opens at 820×760 with a minimum size of 780×680. After `Show()`, the plugin calls `Resize` and `RecalcLayout` so Resolve 21.2 on macOS does not clip the tabs, Close button, or Resolution dropdown.
+- Duration SpinBoxes keep the integer value visible (`3 s`) with a dedicated stylesheet, minimum size, and a Value re-apply after the suffix is set.
 - **Refresh** auto-detects timeline In/Out marks, the clip under the playhead, or a selected Media Pool still. Frames are grabbed with Resolve 21.2 `ExportFrame` when available, with `ExportCurrentFrameAsStill` as the older-Resolve fallback. Grabbed stills use unique filenames.
 - AI Effects include Sunset / Twilight, Interior Shadow / Sunbeam, Virtual Staging, Season Change, Weather / Sky Shift, Pond Fill, and Custom. The Custom Prompt box is always visible and is sent as `customPrompt`.
 - **Preview AI end frame before sending to Kling** is off by default. When enabled, the plugin pauses after Nano Banana and shows Start / AI End thumbnails with Approve, Regenerate, and Cancel.

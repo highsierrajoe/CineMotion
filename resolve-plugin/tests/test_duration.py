@@ -179,8 +179,13 @@ class DurationUiTests(unittest.TestCase):
         self.assertEqual(duration.Minimum, 3)
         self.assertEqual(duration.Maximum, 30)
         self.assertEqual(duration.Value, 3)
-        self.assertEqual(duration.Suffix, "s")
+        self.assertEqual(duration.Suffix, " s")
+        self.assertEqual(duration.Value, 3)
+        self.assertEqual(duration_spin_attrs()["MinimumSize"], [96, 26])
+        self.assertIn("color: #f2f2f2", duration_spin_attrs()["StyleSheet"])
         self.assertEqual(window.GetItems()["DurationLabel"].Text, "Duration (3–30s)")
+        self.assertEqual(window.GetItems()["EffectsDuration"].Value, 3)
+        self.assertEqual(window.GetItems()["BatchDuration"].Value, 3)
 
     def test_switching_models_updates_max_and_clamps_value(self):
         items = {
@@ -191,6 +196,7 @@ class DurationUiTests(unittest.TestCase):
         self.assertEqual(clamped, 20)
         self.assertEqual(items["Duration"].Maximum, 20)
         self.assertEqual(items["Duration"].Value, 20)
+        self.assertEqual(items["Duration"].Suffix, " s")
         self.assertEqual(items["DurationLabel"].Text, "Duration (3–20s)")
 
         configure_duration_widget(items, "kling-2.6", DURATION_KIND_SPIN)
@@ -211,6 +217,19 @@ class DurationUiTests(unittest.TestCase):
     def test_read_duration_widget_uses_spinbox_value(self):
         widget = FakeWidget({"ID": "Duration", "Value": 7}, kind="SpinBox")
         self.assertEqual(read_duration_widget(widget, "kling-4.0"), 7)
+
+    def test_configure_duration_widget_keeps_numeric_value_visible_with_suffix(self):
+        widget = FakeWidget({"ID": "Duration", "Value": 0, "Minimum": 0, "Maximum": 99, "Suffix": ""}, kind="SpinBox")
+        items = {
+            "Duration": widget,
+            "DurationLabel": FakeWidget({"ID": "DurationLabel", "Text": ""}, kind="Label"),
+        }
+        clamped = configure_duration_widget(items, "kling-4.0", DURATION_KIND_SPIN)
+        self.assertEqual(clamped, 3)
+        self.assertEqual(widget.Value, 3)
+        self.assertEqual(widget.Suffix, " s")
+        self.assertEqual(widget.Minimum, 3)
+        self.assertEqual(widget.Maximum, 30)
 
 
 class DurationClientForwardingTests(unittest.TestCase):
