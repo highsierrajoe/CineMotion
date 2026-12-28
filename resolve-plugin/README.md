@@ -43,7 +43,7 @@ Start the CineMotion backend if you want the plugin to call `CINEMOTION_API_URL`
 
 When the plugin talks to the local backend, the generate-video response includes `endFrameProvider` if an end frame was generated, and the Log window records `End frame generated with gemini` or `End frame generated with kling`. Direct mode uses the same provider selection and writes the Gemini-edited still into Kling two-frame generation.
 
-For Transitions → `day-to-night`, the **Camera Motion** dropdown defaults to **Dolly Forward** (`dolly-forward`). **Orbit Left** (`orbit-counter`) and **Static (No Motion)** (`none`) are also available. Dolly Forward and Orbit Left run the backend four-stage moving twilight pipeline and show live `stageLabel` values from `GET /api/status/:jobId`. That moving workflow requires `CINEMOTION_API_URL`; direct Kling mode supports Static (No Motion) only.
+AI Effects uses three explicit workflows: **Image → Camera Move → AI Effect**, **Video Clip → AI Effect**, and **Static Image → AI Effect**. The first workflow runs the backend four-stage pipeline for every effect preset: generate the selected camera move, extract first/last frames, convert the last frame with Nano Banana, then interpolate with Kling. That moving workflow requires `CINEMOTION_API_URL`.
 
 ## Launch
 
@@ -56,17 +56,18 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 
 - The window uses a Resolve-dark three-tab layout: **Camera Motion**, **AI Effects & Transitions**, and **Batch Bin**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. TabBar changes are handled with Fusion's `CurrentChanged` event (`Events: {CurrentChanged: true}`), and the active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`. The TabBar label escapes `&` as `&&` so Qt does not treat it as a mnemonic.
 - The window opens at 820×760 with a minimum size of 780×680. After `Show()`, the plugin calls `Resize` and `RecalcLayout` so Resolve 21.2 on macOS does not clip the tabs, Close button, or Resolution dropdown.
-- Duration SpinBoxes keep the integer value visible (`3 s`) with a dedicated stylesheet, minimum size, and a Value re-apply after the suffix is set.
-- **Refresh** auto-detects timeline In/Out marks, the clip under the playhead, or a selected Media Pool still. Frames are grabbed with Resolve 21.2 `ExportFrame` when available, with `ExportCurrentFrameAsStill` as the older-Resolve fallback. Grabbed stills use unique filenames.
-- AI Effects include Sunset / Twilight, Interior Shadow / Sunbeam, Virtual Staging, Season Change, Weather / Sky Shift, Pond Fill, and Custom. The Custom Prompt box is always visible and is sent as `customPrompt`.
+- Camera Move and Duration sit on the left beside their labels. Duration SpinBoxes are compact 2-digit fields with no `s` suffix and a default of `3`.
+- **Refresh** auto-detects Source Viewer `I`/`O` marks on a selected Media Pool clip (`MediaPoolItem.GetMarkInOut()`), then timeline In/Out marks, then the clip under the playhead, then a selected Media Pool still or unmarked video. Frames are grabbed with Resolve 21.2 `ExportFrame` when available, with `ExportCurrentFrameAsStill` as the older-Resolve fallback. Grabbed stills use unique filenames.
+- **Set In @ Playhead** and **Set Out @ Playhead** detect the active timeline clip even if Refresh has not been clicked, update the In/Out thumbnails and timecode readout, and set Duration from the In-to-Out span.
+- AI Effects include Sunset / Twilight, Interior Shadow / Sunbeam, Virtual Staging, the four Season Change pairs, Weather / Sky Shift, Pond Fill, and Custom Prompt. Season pairs are chosen in the Effect Preset dropdown and sent as `transition: "seasons"` with the matching `seasonPair`.
 - **Preview AI end frame before sending to Kling** is off by default. When enabled, the plugin pauses after Nano Banana and shows Start / AI End thumbnails with Approve, Regenerate, and Cancel.
 - Image Generation and Video Generation use styled two-label progress bars with stage, elapsed time, and percent. Kling's placeholder `50%` still falls back to a smooth time-based fill.
-- Batch Bin lists nested Media Pool bins as paths, counts stills, runs sequentially, records per-clip failures, and offers **Retry Failed**. The previously active Media Pool folder is restored after import.
+- Batch Bin lists nested Media Pool bins as paths, counts stills or video clips for the selected mode, runs sequentially, records per-clip failures, and offers **Retry Failed**. Modes are Camera Motion, Image → Camera Move → AI Effect, Static Image → AI Effect, and Video Clip → AI Effect. The previously active Media Pool folder is restored after import.
 - Model, Mode, and Resolution live in a compact **Advanced** section. Preferences persist in `~/.cinemotion-prefs.json`.
 - The Log box auto-scrolls so the newest milestone stays visible.
 - **Stop** cancels an active generation or polling run, logs that it was stopped, resets the progress bars, and re-enables the controls.
 - **Append generated clip to the active timeline** is checked by default.
-- Duration is a numeric SpinBox (ComboBox fallback if Fusion rejects SpinBox). Default is 3 seconds. The label shows the selected model's allowed range, such as `Duration (3–30s)` for `kling-4.0` or `Duration (5 or 10s)` for `kling-2.6`. Switching models updates the min/max and clamps the current value.
+- Duration is a compact numeric SpinBox (ComboBox fallback if Fusion rejects SpinBox). Default is 3. The label shows the selected model's allowed range, such as `Duration (3–30s)` for `kling-4.0` or `Duration (5 or 10s)` for `kling-2.6`. Switching models updates the min/max and clamps the current value. Video In/Out workflows also auto-fill Duration from the marked span.
 - Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.
 - Before import, the plugin remuxes Kling MP4s to video-only with `ffmpeg` so Resolve does not try to decode Kling's empty or malformed AAC track. If `ffmpeg` is missing, the original file is imported and a warning is written to the Log.
 

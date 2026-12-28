@@ -8,11 +8,11 @@ AI video tools for High Sierra Media listing and commercial work. CineMotion tur
 - Start + end frame interpolation for seamless transitions
 - 21 real-estate camera moves with geometry-preserving prompts, structured Kling `camera_control` where supported, and prompt fallback otherwise
 - AI transitions: day-to-night, virtual staging, pond fill, seasons, interior shadow / sunbeam, weather / sky shift, custom before/after
-- One-click moving twilight timelapse: daytime camera move, extract start/end frames, convert the moved last frame to twilight, then interpolate with Kling start+end frames
+- One-click Image → Camera Move → AI Effect: generate a camera move from a still, extract start/end frames, convert the moved last frame with any AI effect, then interpolate with Kling start+end frames
 - Gemini / Nano Banana image editing for generated end frames, with Kling kept for video animation
 - Interior shadow timelapse from a single still
 - Claude Vision prompt enhancement with a configurable model ID
-- DaVinci Resolve Studio plugin with Camera Motion, AI Effects & Transitions, and Batch Bin tabs, inline Nano Banana end-frame preview, and smart In/Out frame grabbing
+- DaVinci Resolve Studio plugin with Camera Motion, AI Effects & Transitions, and Batch Bin tabs, three AI-effect workflows, inline Nano Banana end-frame preview, and Source Viewer / timeline In/Out frame grabbing
 
 ## Setup
 

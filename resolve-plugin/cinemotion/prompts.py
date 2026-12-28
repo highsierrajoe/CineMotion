@@ -61,14 +61,23 @@ EFFECT_PRESETS = (
     ("day-to-night", "Sunset / Twilight Timelapse"),
     ("interior-shadow", "Interior Shadow / Sunbeam Timelapse"),
     ("virtual-staging", "Virtual Staging"),
-    ("seasons", "Season Change"),
+    ("seasons", "Season Change (Summer → Autumn)"),
+    ("seasons", "Season Change (Autumn → Winter)"),
+    ("seasons", "Season Change (Winter → Spring)"),
+    ("seasons", "Season Change (Spring → Summer)"),
     ("weather-sky", "Weather / Sky Shift"),
     ("pond-fill", "Pond Fill"),
-    ("custom", "Custom"),
+    ("custom", "Custom Prompt"),
 )
 EFFECT_PRESET_LABELS = tuple(label for _id, label in EFFECT_PRESETS)
 EFFECT_PRESET_BY_LABEL = {label: preset_id for preset_id, label in EFFECT_PRESETS}
 EFFECT_PRESET_BY_LABEL.update({preset_id: preset_id for preset_id, _label in EFFECT_PRESETS})
+EFFECT_PRESET_BY_LABEL.update({
+    "Season Change": "seasons",
+    "Custom": "custom",
+    "season change": "seasons",
+    "custom": "custom",
+})
 DEFAULT_EFFECT_PRESET_LABEL = "Sunset / Twilight Timelapse"
 
 SEASON_PAIRS = {
@@ -78,6 +87,32 @@ SEASON_PAIRS = {
     "spring-summer": "Shift from spring to summer.",
     "summer-winter": "Shift from summer to winter.",
     "winter-summer": "Shift from winter to summer.",
+    "summer-to-autumn": "Shift from summer to autumn.",
+    "autumn-to-winter": "Shift from autumn to winter.",
+    "winter-to-spring": "Shift from winter to spring.",
+    "spring-to-summer": "Shift from spring to summer.",
+}
+
+SEASON_PRESET_PAIRS = {
+    "Season Change (Summer → Autumn)": "summer-to-autumn",
+    "Season Change (Autumn → Winter)": "autumn-to-winter",
+    "Season Change (Winter → Spring)": "winter-to-spring",
+    "Season Change (Spring → Summer)": "spring-to-summer",
+    "season-summer-autumn": "summer-to-autumn",
+    "season-autumn-winter": "autumn-to-winter",
+    "season-winter-spring": "winter-to-spring",
+    "season-spring-summer": "spring-to-summer",
+}
+
+SEASON_PAIR_ALIASES = {
+    "summer-to-autumn": "summer-autumn",
+    "autumn-to-winter": "autumn-winter",
+    "winter-to-spring": "winter-spring",
+    "spring-to-summer": "spring-summer",
+    "summer-autumn": "summer-autumn",
+    "autumn-winter": "autumn-winter",
+    "winter-spring": "winter-spring",
+    "spring-summer": "spring-summer",
 }
 
 TIMELAPSE = (
@@ -167,7 +202,32 @@ def normalize_effect_preset(value):
     if mapped:
         return mapped
     lowered = raw.lower().replace("_", "-")
+    if lowered.startswith("season change"):
+        return "seasons"
+    if lowered in {"custom prompt", "custom"}:
+        return "custom"
     return lowered if lowered in TRANSITIONS else "day-to-night"
+
+
+def season_pair_for_preset(value, fallback="summer-autumn"):
+    raw = str(value or "").strip()
+    if raw in SEASON_PRESET_PAIRS:
+        return SEASON_PRESET_PAIRS[raw]
+    lowered = raw.lower()
+    if lowered in SEASON_PRESET_PAIRS:
+        return SEASON_PRESET_PAIRS[lowered]
+    if raw in SEASON_PAIRS:
+        return raw
+    if lowered in SEASON_PAIRS:
+        return lowered
+    return fallback
+
+
+def normalize_season_pair(value, fallback="summer-autumn"):
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return fallback
+    return SEASON_PAIR_ALIASES.get(raw) or (raw if raw in SEASON_PAIRS else fallback)
 
 
 def transition_prompt(transition, duration=3, season_pair="summer-autumn", custom="", has_end_frame=False):
@@ -202,16 +262,38 @@ def normalize_timelapse_motion(value):
         return "dolly-forward"
     if lowered in {"orbit-counter", "orbit-left", "orbit left"}:
         return "orbit-counter"
+    return normalize_camera_move(raw)
+
+
+def normalize_camera_move(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return "none"
+    lowered = raw.lower().replace("_", "-").replace(" ", "-")
+    if lowered in {"none", "static", "static-(no-motion)", "static-no-motion"}:
+        return "none"
+    if lowered in {"orbit-left"}:
+        return "orbit-counter"
+    if lowered == "foreground-parallax":
+        return "foreground-parallax-left"
+    if lowered in CAMERA_MOVES:
+        return lowered
     return None
 
 
-def is_moving_twilight(feature, transition, timelapse_motion, has_end_frame=False):
-    motion = normalize_timelapse_motion(timelapse_motion)
+def is_moving_effect(feature, transition, timelapse_motion, has_end_frame=False):
+    motion = normalize_camera_move(timelapse_motion)
     return (
         feature == "transition"
-        and transition == "day-to-night"
-        and motion in {"dolly-forward", "orbit-counter"}
+        and motion not in {None, "", "none"}
         and not has_end_frame
+    )
+
+
+def is_moving_twilight(feature, transition, timelapse_motion, has_end_frame=False):
+    return (
+        is_moving_effect(feature, transition, timelapse_motion, has_end_frame)
+        and transition == "day-to-night"
     )
 
 

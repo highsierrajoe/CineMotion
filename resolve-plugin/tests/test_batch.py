@@ -8,24 +8,30 @@ sys.path.insert(0, ROOT)
 from cinemotion.batch import (
     batch_progress_label,
     collect_batch_stills,
+    collect_batch_videos,
     failed_items,
     run_batch,
     summarize_results,
 )
+from cinemotion.workflow import BATCH_MODE_LABELS
 from cinemotion.kling import GenerationCancelled
 
 
 class FakeClip:
-    def __init__(self, name, path, clip_type="Still"):
+    def __init__(self, name, path, clip_type="Still", marks=None):
         self._name = name
         self._path = path
         self._type = clip_type
+        self._marks = marks
 
     def GetName(self):
         return self._name
 
     def GetClipProperty(self):
         return {"File Path": self._path, "Type": self._type}
+
+    def GetMarkInOut(self):
+        return self._marks or {"video": {}, "audio": {}}
 
 
 class FakeFolder:
@@ -39,6 +45,10 @@ class FakeFolder:
 class FakeBridge:
     def stills_in_folder(self, folder):
         return [clip for clip in folder.GetClipList() if True]
+
+    def videos_in_folder(self, folder):
+        from cinemotion.resolve_bridge import is_video_clip
+        return [clip for clip in folder.GetClipList() if is_video_clip(clip)]
 
 
 class BatchTests(unittest.TestCase):
@@ -93,6 +103,30 @@ class BatchTests(unittest.TestCase):
         )
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["error"], "Cancelled")
+
+    def test_batch_modes_cover_four_workflows(self):
+        self.assertEqual(
+            BATCH_MODE_LABELS,
+            (
+                "Camera Motion",
+                "Image → Camera Move → AI Effect",
+                "Static Image → AI Effect",
+                "Video Clip → AI Effect",
+            ),
+        )
+
+    def test_collects_video_clips_and_source_viewer_marks(self):
+        folder = FakeFolder([
+            FakeClip("still", "/tmp/a.jpg", "Still"),
+            FakeClip("clip", "/tmp/b.mov", "Video", marks={"video": {"in": 12, "out": 48}, "audio": {}}),
+            FakeClip("plain", "/tmp/c.mp4", "Video"),
+        ])
+        videos = collect_batch_videos(FakeBridge(), folder)
+        names = [item["name"] for item in videos]
+        self.assertEqual(names, ["clip", "plain"])
+        self.assertEqual(videos[0]["in_frame"], 12)
+        self.assertEqual(videos[0]["out_frame"], 48)
+        self.assertIsNone(videos[1]["in_frame"])
 
 
 if __name__ == "__main__":

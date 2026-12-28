@@ -15,10 +15,13 @@ const {
   createMovingTwilightOrchestrator,
   normalizeTimelapseMotion,
   isMovingTwilightRequest,
+  isMovingEffectRequest,
   selectStage1Settings,
   selectStage4Settings,
   STAGES,
+  GENERIC_STAGES,
 } = require('../src/movingTwilight');
+const { normalizeSeasonPair } = require('../src/prompts/transitions');
 const { buildEndFramePrompt } = require('../src/prompts/transitions');
 
 async function writeJpeg(filePath, color) {
@@ -47,6 +50,8 @@ describe('moving twilight helpers', () => {
     assert.equal(normalizeTimelapseMotion('dolly-forward'), 'dolly-forward');
     assert.equal(normalizeTimelapseMotion('orbit-counter'), 'orbit-counter');
     assert.equal(normalizeTimelapseMotion('orbit-left'), 'orbit-counter');
+    assert.equal(normalizeTimelapseMotion('crane-up'), 'crane-up');
+    assert.equal(normalizeTimelapseMotion('ascending-dolly-push-in'), 'ascending-dolly-push-in');
     assert.equal(normalizeTimelapseMotion('spin-around'), null);
   });
 
@@ -69,6 +74,30 @@ describe('moving twilight helpers', () => {
       timelapseMotion: 'orbit-counter',
       hasEndImage: true,
     }), false);
+    assert.equal(isMovingTwilightRequest({
+      feature: 'transition',
+      transition: 'virtual-staging',
+      timelapseMotion: 'dolly-forward',
+      hasEndImage: false,
+    }), false);
+  });
+
+  it('runs the four-stage camera-move pipeline for every AI effect preset', () => {
+    for (const transition of ['day-to-night', 'interior-shadow', 'virtual-staging', 'seasons', 'weather-sky', 'pond-fill', 'custom']) {
+      assert.equal(isMovingEffectRequest({
+        feature: 'transition',
+        transition,
+        timelapseMotion: 'crane-up',
+        hasEndImage: false,
+      }), true, transition);
+    }
+    assert.equal(isMovingEffectRequest({
+      feature: 'transition',
+      timelapseMotion: 'none',
+      hasEndImage: false,
+    }), false);
+    assert.equal(normalizeSeasonPair('summer-to-autumn'), 'summer-autumn');
+    assert.equal(normalizeSeasonPair('autumn-to-winter'), 'autumn-winter');
   });
 
   it('selects flash or preview for the daytime move and a first-last model for stage 4', () => {
@@ -194,9 +223,11 @@ describe('moving twilight orchestrator', () => {
 
     const job = orchestrator.start({
       startImage: prepared(startBuffer),
-      prompt: 'day to twilight with camera motion',
+      prompt: overrides.prompt || 'day to twilight with camera motion',
       customPrompt: overrides.customPrompt,
       timelapseMotion: overrides.timelapseMotion || 'dolly-forward',
+      transition: overrides.transition || 'day-to-night',
+      seasonPair: overrides.seasonPair,
       pauseForPreview: Boolean(overrides.pauseForPreview),
       settings: {
         duration: overrides.duration || 5,
@@ -314,6 +345,52 @@ describe('moving twilight orchestrator', () => {
     assert.equal(endFrames.length, 2);
     assert.match(endFrames[1].params.prompt, /faint moon above the ridge/i);
     assert.equal(jobs.get(job.id).status, 'awaiting_preview');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('runs the four-stage pipeline for virtual staging and other effect presets', async () => {
+    const { job, calls, dir } = await runPipeline({
+      transition: 'virtual-staging',
+      timelapseMotion: 'crane-up',
+      prompt: 'stage the empty living room',
+    });
+    assert.equal(job.status, 'completed');
+    assert.equal(job.transition, 'virtual-staging');
+    assert.equal(job.stageLabel, GENERIC_STAGES[4].stageLabel);
+    const creates = calls.filter((item) => item.type === 'create');
+    assert.equal(creates[0].params.movement, 'crane-up');
+    assert.equal(creates[1].params.movement, 'virtual-staging');
+    const endFrame = calls.find((item) => item.type === 'endFrame');
+    assert.match(endFrame.params.prompt, /staged/i);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('maps season preset pairs onto the seasons end-frame prompt', async () => {
+    const { job, calls, dir } = await runPipeline({
+      transition: 'seasons',
+      seasonPair: 'winter-to-spring',
+      timelapseMotion: 'dolly-left',
+    });
+    assert.equal(job.status, 'completed');
+    assert.equal(job.seasonPair, 'winter-spring');
+    const endFrame = calls.find((item) => item.type === 'endFrame');
+    assert.match(endFrame.params.prompt, /winter to spring/i);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('pauses a non-twilight camera-move effect for preview and continues to Kling', async () => {
+    const { jobs, job, calls, dir, orchestrator } = await runPipeline({
+      transition: 'pond-fill',
+      timelapseMotion: 'dolly-forward',
+      pauseForPreview: true,
+    });
+    assert.equal(job.status, 'awaiting_preview');
+    assert.equal(job.previewReady, true);
+    const continued = orchestrator.continueJob(job.id);
+    await continued.pending;
+    const finished = jobs.get(job.id);
+    assert.equal(finished.status, 'completed');
+    assert.equal(calls.filter((item) => item.type === 'create').length, 2);
     await fs.rm(dir, { recursive: true, force: true });
   });
 

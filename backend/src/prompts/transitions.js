@@ -72,13 +72,27 @@ const TRANSITIONS = [
 
 const TRANSITION_BY_ID = Object.fromEntries(TRANSITIONS.map((item) => [item.id, item]));
 const SEASON_BY_ID = Object.fromEntries(SEASON_PAIRS.map((item) => [item.id, item]));
+const SEASON_ALIASES = {
+  'summer-to-autumn': 'summer-autumn',
+  'autumn-to-winter': 'autumn-winter',
+  'winter-to-spring': 'winter-spring',
+  'spring-to-summer': 'spring-summer',
+  'summer-to-winter': 'summer-winter',
+  'winter-to-summer': 'winter-summer',
+};
 
 function getTransition(id) {
   return TRANSITION_BY_ID[id] || TRANSITION_BY_ID.custom;
 }
 
+function normalizeSeasonPair(seasonPair) {
+  const raw = String(seasonPair || '').trim().toLowerCase();
+  if (!raw) return 'summer-autumn';
+  return SEASON_ALIASES[raw] || (SEASON_BY_ID[raw] ? raw : 'summer-autumn');
+}
+
 function seasonPhrase(seasonPair) {
-  const pair = SEASON_BY_ID[seasonPair] || SEASON_BY_ID['summer-autumn'];
+  const pair = SEASON_BY_ID[normalizeSeasonPair(seasonPair)] || SEASON_BY_ID['summer-autumn'];
   return `Shift from ${pair.from} to ${pair.to}.`;
 }
 
@@ -128,7 +142,9 @@ function listTransitions() {
 module.exports = {
   TRANSITIONS,
   SEASON_PAIRS,
+  SEASON_ALIASES,
   getTransition,
+  normalizeSeasonPair,
   buildTransitionPrompt,
   buildEndFramePrompt,
   listTransitions,
