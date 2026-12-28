@@ -83,7 +83,7 @@ APPEND_TO_TIMELINE_DEFAULT = True
 PROGRESS_BAR_WIDTH = 28
 PROGRESS_KIND_NATIVE = "native"
 PROGRESS_KIND_LABEL = "label"
-DURATION_KIND_SPIN = "spin"
+DURATION_KIND_LINE = "line"
 DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
@@ -401,7 +401,7 @@ PROGRESS_BAR_WIDTH = 28
 PROGRESS_KIND_NATIVE = "native"
 PROGRESS_KIND_LABEL = "label"
 PROGRESS_KIND_STYLED = "styled"
-DURATION_KIND_SPIN = "spin"
+DURATION_KIND_LINE = "line"
 DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
@@ -409,22 +409,22 @@ PREVIEW_DEFAULT = False
 WINDOW_GEOMETRY = [120, 60, 820, 760]
 WINDOW_MIN_SIZE = [780, 680]
 DURATION_SUFFIX = ""
-DURATION_SPIN_MIN_SIZE = [58, 28]
-DURATION_SPIN_MAX_SIZE = [68, 32]
+DURATION_LINE_MIN_SIZE = [52, 28]
+DURATION_LINE_MAX_SIZE = [58, 32]
+DURATION_SPIN_MIN_SIZE = DURATION_LINE_MIN_SIZE
+DURATION_SPIN_MAX_SIZE = DURATION_LINE_MAX_SIZE
 CAMERA_MOVE_COMBO_MIN_SIZE = [220, 28]
 CAMERA_MOVE_COMBO_MAX_SIZE = [248, 32]
 PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
+DIM_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #666666;"
 SECTION_LABEL_STYLESHEET = (
     "background: transparent; border: none; padding: 0; "
     "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;"
 )
-SPIN_STYLESHEET = """
-QSpinBox {
+DURATION_LINE_STYLESHEET = """
+QLineEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
-  border-radius: 3px; padding: 2px 16px 2px 6px; min-width: 48px; max-width: 68px;
-}
-QSpinBox QLineEdit {
-  background: transparent; color: #f2f2f2; border: none; padding: 0;
+  border-radius: 3px; padding: 2px 6px; min-width: 52px; max-width: 58px;
 }
 """
 WINDOW_STYLESHEET = """
@@ -434,19 +434,18 @@ QComboBox, QLineEdit, QTextEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
   border-radius: 3px; padding: 3px 6px;
 }
-QSpinBox {
-  background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
-  border-radius: 3px; padding: 2px 16px 2px 6px; min-width: 48px; max-width: 68px;
-}
-QSpinBox QLineEdit {
-  background: transparent; color: #f2f2f2; border: none; padding: 0;
+QComboBox:disabled, QLineEdit:disabled, QTextEdit:disabled {
+  background-color: #1e1e1e; color: #666666; border-color: #2b2b2b;
 }
 QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
   border-radius: 3px; padding: 5px 10px;
 }
 QPushButton:hover { border-color: #e07a2f; }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+QLabel:disabled { color: #666666; }
 QCheckBox { color: #ececec; background: transparent; border: none; }
+QCheckBox:disabled { color: #666666; }
 QTabBar::tab {
   background: #252525; color: #cfcfcf; padding: 6px 12px; border: 1px solid #3a3a3a;
 }
@@ -463,12 +462,26 @@ QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
   border-radius: 3px; padding: 5px 10px;
 }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+QLabel:disabled { color: #666666; }
 """
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
+IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
+VIDEO_SOURCE_PLACEHOLDER = "Mark I / O in the Source Viewer (or Timeline) and click Refresh."
+IMAGE_FILE_FILTER = "Images (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic)"
+STILL_FILE_TYPES = (
+    ("JPEG", "*.jpg *.jpeg"),
+    ("PNG", "*.png"),
+    ("TIFF", "*.tif *.tiff"),
+    ("WebP", "*.webp"),
+    ("HEIC", "*.heic"),
+    ("All photos", "*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic"),
+)
 GENERATION_CONTROL_IDS = (
     "RefreshSource",
-    "SetIn",
-    "SetOut",
+    "EffectsRefreshSource",
+    "BrowseSource",
+    "EffectsBrowseSource",
     "Generate",
     "EffectsGenerate",
     "Move",
@@ -477,7 +490,6 @@ GENERATION_CONTROL_IDS = (
     "EffectPreset",
     "CustomPrompt",
     "PreviewCheck",
-    "DifferentOut",
     "Duration",
     "EffectsDuration",
     "BatchDuration",
@@ -538,6 +550,32 @@ def set_widget_enabled(widget, enabled):
         widget["Enabled"] = bool(enabled)
     except Exception:
         pass
+
+
+def set_widget_stylesheet(widget, stylesheet):
+    if widget is None:
+        return False
+    try:
+        widget.StyleSheet = stylesheet
+        return True
+    except Exception:
+        try:
+            widget["StyleSheet"] = stylesheet
+            return True
+        except Exception:
+            return False
+
+
+def camera_move_label_stylesheet(enabled):
+    return PLAIN_LABEL_STYLESHEET if enabled else DIM_LABEL_STYLESHEET
+
+
+def apply_camera_move_enabled(items, combo_id, label_id, enabled):
+    enabled = bool(enabled)
+    set_widget_enabled(_item(items, combo_id), enabled)
+    set_widget_enabled(_item(items, label_id), enabled)
+    set_widget_stylesheet(_item(items, label_id), camera_move_label_stylesheet(enabled))
+    return enabled
 
 
 def set_widget_hidden(widget, hidden):
@@ -740,14 +778,18 @@ def native_progress_bar_available(ui):
     return callable(getattr(ui, "ProgressBar", None))
 
 
+def native_duration_line_available(ui):
+    return callable(getattr(ui, "LineEdit", None))
+
+
 def native_duration_spin_available(ui):
-    return callable(getattr(ui, "SpinBox", None))
+    return False
 
 
 def duration_widget_candidates(ui):
     kinds = []
-    if native_duration_spin_available(ui):
-        kinds.append(DURATION_KIND_SPIN)
+    if native_duration_line_available(ui):
+        kinds.append(DURATION_KIND_LINE)
     kinds.append(DURATION_KIND_COMBO)
     return kinds
 
@@ -760,30 +802,49 @@ def duration_combo_items(model=DEFAULT_DURATION_MODEL):
     return [str(value) for value in duration_bounds(model)["allowed"]]
 
 
-def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
+def duration_line_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
     bounds = duration_bounds(model)
     return {
         "ID": widget_id,
-        "Minimum": bounds["min"],
-        "Maximum": bounds["max"],
-        "Value": bounds["default"],
-        "SingleStep": 1,
-        "Suffix": DURATION_SUFFIX,
-        "Alignment": {"AlignLeft": True, "AlignVCenter": True},
-        "MinimumSize": list(DURATION_SPIN_MIN_SIZE),
-        "MaximumSize": list(DURATION_SPIN_MAX_SIZE),
-        "StyleSheet": SPIN_STYLESHEET,
+        "Text": str(bounds["default"]),
+        "PlaceholderText": str(bounds["default"]),
+        "Alignment": {"AlignHCenter": True, "AlignVCenter": True},
+        "MinimumSize": list(DURATION_LINE_MIN_SIZE),
+        "MaximumSize": list(DURATION_LINE_MAX_SIZE),
+        "StyleSheet": DURATION_LINE_STYLESHEET,
+        "Events": {"EditingFinished": True, "ReturnPressed": True},
         "Weight": 0,
     }
 
 
+def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
+    """Compatibility alias: Duration now uses a compact LineEdit."""
+    return duration_line_attrs(model, widget_id)
+
+
 def _duration_widget_element(ui, kind, model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
-    if kind == DURATION_KIND_SPIN:
-        factory = getattr(ui, "SpinBox", None)
+    if kind == DURATION_KIND_LINE:
+        factory = getattr(ui, "LineEdit", None)
         if not callable(factory):
-            raise RuntimeError("Fusion UIManager SpinBox is unavailable")
-        return factory(duration_spin_attrs(model, widget_id))
+            raise RuntimeError("Fusion UIManager LineEdit is unavailable")
+        return factory(duration_line_attrs(model, widget_id))
     return ui.ComboBox({"ID": widget_id, "Weight": 0.2})
+
+
+def _widget_text_value(widget):
+    if widget is None:
+        return ""
+    for attr in ("Text", "CurrentText"):
+        value = getattr(widget, attr, None)
+        if value not in (None, ""):
+            return str(value)
+    try:
+        value = widget["Text"]
+        if value not in (None, ""):
+            return str(value)
+    except Exception:
+        pass
+    return ""
 
 
 def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
@@ -794,19 +855,32 @@ def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
         text = getattr(widget, "CurrentText", None)
         if text not in (None, ""):
             return clamp_duration(text, model)
+    text = _widget_text_value(widget)
+    if text:
+        return clamp_duration(text, model)
     value = getattr(widget, "Value", None)
     if value not in (None, ""):
         try:
             return clamp_duration(int(value), model)
         except (TypeError, ValueError):
             pass
-    text = getattr(widget, "CurrentText", None)
-    if text not in (None, ""):
-        return clamp_duration(text, model)
     return duration_bounds(model)["default"]
 
 
-def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="Duration", label_id="DurationLabel"):
+def _write_duration_text(widget, value):
+    text = str(int(value))
+    try:
+        widget.Text = text
+        return True
+    except Exception:
+        try:
+            widget["Text"] = text
+            return True
+        except Exception:
+            return False
+
+
+def configure_duration_widget(items, model, kind=DURATION_KIND_LINE, widget_id="Duration", label_id="DurationLabel"):
     bounds = duration_bounds(model)
     widget = _item(items, widget_id)
     label = _item(items, label_id)
@@ -815,7 +889,7 @@ def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="
         return bounds["default"]
     current = read_duration_widget(widget, model)
     clamped = clamp_duration(current, model)
-    if kind == DURATION_KIND_COMBO or not native_duration_spin_available_widget(widget):
+    if kind == DURATION_KIND_COMBO or native_duration_combo_widget(widget):
         try:
             widget.Clear()
         except Exception:
@@ -826,65 +900,41 @@ def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="
         except Exception:
             pass
         return clamped
+    _write_duration_text(widget, clamped)
     try:
-        widget.Minimum = bounds["min"]
-        widget.Maximum = bounds["max"]
-        widget.SingleStep = 1
-        widget.Suffix = DURATION_SUFFIX
-        widget.Value = clamped
-        try:
-            widget.MinimumSize = list(DURATION_SPIN_MIN_SIZE)
-            widget.MaximumSize = list(DURATION_SPIN_MAX_SIZE)
-        except Exception:
-            pass
+        widget.MinimumSize = list(DURATION_LINE_MIN_SIZE)
+        widget.MaximumSize = list(DURATION_LINE_MAX_SIZE)
     except Exception:
-        try:
-            widget["Minimum"] = bounds["min"]
-            widget["Maximum"] = bounds["max"]
-            widget["Suffix"] = DURATION_SUFFIX
-            widget["Value"] = clamped
-        except Exception:
-            pass
-    try:
-        widget.Value = clamped
-    except Exception:
-        try:
-            widget["Value"] = clamped
-        except Exception:
-            pass
+        pass
     return clamped
 
 
-def set_duration_value(items, widget_id, value, model=DEFAULT_DURATION_MODEL, kind=DURATION_KIND_SPIN):
+def set_duration_value(items, widget_id, value, model=DEFAULT_DURATION_MODEL, kind=DURATION_KIND_LINE):
     widget = _item(items, widget_id)
     clamped = clamp_duration(value, model)
     if widget is None:
         return clamped
-    if kind == DURATION_KIND_COMBO or not native_duration_spin_available_widget(widget):
+    if kind == DURATION_KIND_COMBO or native_duration_combo_widget(widget):
         try:
             widget.CurrentText = str(clamped)
         except Exception:
             pass
         return clamped
-    try:
-        widget.Value = clamped
-    except Exception:
-        try:
-            widget["Value"] = clamped
-        except Exception:
-            pass
+    _write_duration_text(widget, clamped)
     return clamped
 
 
-def native_duration_spin_available_widget(widget):
+def native_duration_combo_widget(widget):
     if widget is None:
         return False
     kind = getattr(widget, "kind", None)
-    if kind == "SpinBox":
-        return True
     if kind == "ComboBox" or hasattr(widget, "AddItems"):
-        return False
-    return hasattr(widget, "Value")
+        return True
+    return False
+
+
+def native_duration_spin_available_widget(widget):
+    return False
 
 
 def progress_widget_candidates(ui):
@@ -988,32 +1038,155 @@ def _left_row(ui, *children):
     return ui.HGroup({"Weight": 0, "Spacing": 8}, list(children) + [_trailing_spacer(ui)])
 
 
+def source_placeholder_text(tab=None, workflow=None):
+    if tab == TAB_EFFECTS and normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT:
+        return VIDEO_SOURCE_PLACEHOLDER
+    return IMAGE_SOURCE_PLACEHOLDER
+
+
+def still_source_mode(tab=None, workflow=None):
+    if tab == TAB_CAMERA:
+        return True
+    if tab == TAB_EFFECTS:
+        return normalize_effect_workflow(workflow) != WORKFLOW_VIDEO_EFFECT
+    return True
+
+
+THUMB_STACK_SINGLE = 0
+THUMB_STACK_DUAL = 1
+
+
+def effects_thumb_stack_index(workflow=None):
+    """Page 0 is the single source thumbnail; page 1 is side-by-side In/Out."""
+    if normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT:
+        return THUMB_STACK_DUAL
+    return THUMB_STACK_SINGLE
+
+
+def set_stack_index(widget, index):
+    if widget is None:
+        return False
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        return False
+    applied = False
+    try:
+        widget.CurrentIndex = index
+        applied = True
+    except Exception:
+        try:
+            widget["CurrentIndex"] = index
+            applied = True
+        except Exception:
+            pass
+    return applied
+
+
+def apply_effects_thumb_mode(items, workflow=None):
+    index = effects_thumb_stack_index(workflow)
+    set_stack_index(_item(items, "EffectsThumbStack"), index)
+    return index
+
+
+def _normalize_requested_path(path):
+    if path in (None, "", False):
+        return None
+    if isinstance(path, (list, tuple)):
+        path = path[0] if path else None
+    elif isinstance(path, dict):
+        path = path.get(1) or path.get("filename") or path.get("path") or next(iter(path.values()), None)
+    if path in (None, "", False):
+        return None
+    return str(path)
+
+
+def _tk_request_image_file():
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception:
+        return None
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        path = filedialog.askopenfilename(
+            title="Select a photo",
+            filetypes=list(STILL_FILE_TYPES),
+        )
+        return path or None
+    except Exception:
+        return None
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def request_image_file(fusion=None, fallback=None):
+    """Open Fusion's native file picker, with a graceful fallback."""
+    requester = getattr(fusion, "RequestFile", None) if fusion is not None else None
+    if callable(requester):
+        for args in (
+            (),
+            ("", IMAGE_FILE_FILTER, "Select a photo"),
+            (IMAGE_FILE_FILTER, "Select a photo"),
+            ("", IMAGE_FILE_FILTER),
+        ):
+            try:
+                path = requester(*args)
+            except Exception:
+                continue
+            return _normalize_requested_path(path)
+    if callable(fallback):
+        return _normalize_requested_path(fallback())
+    return _normalize_requested_path(_tk_request_image_file())
+
+
 def _source_card(ui, effects=False):
     children = [
-        ui.HGroup({"Weight": 0}, [
+        ui.HGroup({"Weight": 0, "Spacing": 8}, [
             _section_label(ui, "Source"),
             ui.Button({"ID": "EffectsRefreshSource" if effects else "RefreshSource", "Text": "Refresh", "Weight": 0}),
+            ui.Button({"ID": "EffectsBrowseSource" if effects else "BrowseSource", "Text": "Browse…", "Weight": 0}),
         ]),
         ui.Label({
             "ID": "EffectsSourceSummary" if effects else "SourceSummary",
-            "Text": "Refresh to detect the active clip, marks, or still.",
+            "Text": IMAGE_SOURCE_PLACEHOLDER,
             "WordWrap": True,
             "Weight": 0,
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
     if effects:
-        children.extend([
-            ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-                ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "SetIn", "Text": "Set In @ Playhead"}),
-                ui.Button({"ID": "SetOut", "Text": "Set Out @ Playhead"}),
-                ui.Button({"ID": "DifferentOut", "Text": "Use a different Out photo"}),
-            ]),
+        single_page = ui.VGroup({"ID": "EffectsSingleThumbPage", "Weight": 0, "Spacing": 0}, [
+            ui.Label({
+                "ID": "SourceThumb",
+                "Text": "Source",
+                "Weight": 0,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
         ])
+        dual_page = ui.HGroup({"ID": "EffectsDualThumbPage", "Weight": 0, "Spacing": 8}, [
+            ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+            ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+        ])
+        stack_factory = getattr(ui, "Stack", None)
+        if callable(stack_factory):
+            children.append(stack_factory({
+                "ID": "EffectsThumbStack",
+                "Weight": 0,
+                "CurrentIndex": THUMB_STACK_SINGLE,
+            }, [single_page, dual_page]))
+        else:
+            children.extend([single_page, dual_page])
     return ui.VGroup({
         "ID": "EffectsSourceCard" if effects else "SourceCard",
         "Weight": 0,
@@ -1213,7 +1386,7 @@ def build_batch_page(ui, duration_kind):
 
 def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None):
     if duration_kind is None:
-        duration_kind = DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
+        duration_kind = DURATION_KIND_LINE if native_duration_line_available(ui) else DURATION_KIND_COMBO
     tab_factory = getattr(ui, "TabBar", None)
     stack_factory = getattr(ui, "Stack", None)
     pages = [
@@ -1264,7 +1437,7 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
 
 
 def create_main_window(dispatcher, ui):
-    """Create the plugin window, falling back if Fusion rejects SpinBox."""
+    """Create the plugin window, falling back if Fusion rejects LineEdit."""
     last_error = None
     for duration_kind in duration_widget_candidates(ui):
         try:
@@ -1371,7 +1544,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
     window, progress_kind = create_main_window(dispatcher, ui)
     duration_kind = getattr(window, "_cinemotion_duration_kind", None) or (
-        DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
+        DURATION_KIND_LINE if native_duration_line_available(ui) else DURATION_KIND_COMBO
     )
 
     items = window.GetItems()
@@ -1437,7 +1610,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "tab": int(prefs.get("tab") or 0),
         "in_override": None,
         "out_override": None,
-        "different_out": None,
         "preview_job": None,
         "preview_end": None,
         "batch_results": [],
@@ -1567,17 +1739,16 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         return set_duration_value(items, widget_id, seconds, model_name, state["duration_kind"])
 
     def sync_effect_controls():
-        source = state.get("source")
         running = state["running"] or state["previewing"]
         workflow = current_effect_workflow()
         motion_on = (not running) and camera_motion_enabled(workflow=workflow)
-        set_widget_enabled(_item(items, "EffectsMove"), motion_on)
-        set_widget_enabled(_item(items, "EffectsMoveLabel"), motion_on)
-        still = source_is_still(source)
-        video_mode = workflow == WORKFLOW_VIDEO_EFFECT
-        set_widget_enabled(_item(items, "DifferentOut"), (not running) and workflow == WORKFLOW_STATIC_EFFECT)
-        set_widget_enabled(_item(items, "SetIn"), (not running) and video_mode)
-        set_widget_enabled(_item(items, "SetOut"), (not running) and video_mode)
+        apply_camera_move_enabled(items, "EffectsMove", "EffectsMoveLabel", motion_on)
+        still_mode = still_source_mode(state.get("tab"), workflow)
+        set_widget_enabled(_item(items, "BrowseSource"), (not running))
+        set_widget_hidden(_item(items, "BrowseSource"), False)
+        set_widget_enabled(_item(items, "EffectsBrowseSource"), (not running) and still_mode and state.get("tab") == TAB_EFFECTS)
+        set_widget_hidden(_item(items, "EffectsBrowseSource"), (not still_mode) and state.get("tab") == TAB_EFFECTS)
+        apply_effects_thumb_mode(items, workflow)
         preview_ready = bool(state.get("previewing"))
         set_widget_enabled(_item(items, "ApprovePreview"), preview_ready)
         set_widget_enabled(_item(items, "RegeneratePreview"), preview_ready)
@@ -1590,45 +1761,71 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         mode = current_batch_mode()
         move_on = (not running) and mode in {BATCH_MODE_CAMERA, BATCH_MODE_IMAGE_MOVE}
         effect_on = (not running) and mode in {BATCH_MODE_IMAGE_MOVE, BATCH_MODE_STATIC, BATCH_MODE_VIDEO}
-        set_widget_enabled(_item(items, "BatchMove"), move_on)
-        set_widget_enabled(_item(items, "BatchMoveLabel"), move_on)
+        apply_camera_move_enabled(items, "BatchMove", "BatchMoveLabel", move_on)
         set_widget_enabled(_item(items, "BatchEffect"), effect_on)
         set_widget_enabled(_item(items, "BatchEffectLabel"), effect_on)
         set_widget_enabled(_item(items, "BatchPrompt"), effect_on)
 
     def update_thumbs():
+        set_widget_text(_item(items, "SourceThumb"), thumbnail_html(state.get("before")) or "Source")
         set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
-        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after") or state.get("different_out")) or "Out")
+        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after")) or "Out")
         set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
         set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
+
+    def update_source_placeholders():
+        placeholder = source_placeholder_text(state.get("tab"), current_effect_workflow())
+        if not state.get("source"):
+            set_widget_text(_item(items, "SourceSummary"), IMAGE_SOURCE_PLACEHOLDER)
+            set_widget_text(_item(items, "EffectsSourceSummary"), placeholder)
+
+    def apply_detected_source(source, log_prefix="Source"):
+        state["source"] = source
+        state["in_override"] = None
+        state["out_override"] = None
+        folder = os.path.join(bridge.output_dir(), "frames")
+        frames = bridge.grab_source_frames(folder, source)
+        state["before"] = frames.get("before")
+        state["after"] = frames.get("after")
+        summary = bridge.source_summary(source)
+        set_widget_text(_item(items, "SourceSummary"), summary)
+        set_widget_text(_item(items, "EffectsSourceSummary"), summary)
+        update_thumbs()
+        if source and not source_is_still(source):
+            apply_auto_duration(source, "EffectsDuration")
+        log(f"{log_prefix}: {summary}")
+        return summary
 
     def refresh_source(_event=None):
         if state["running"]:
             return
         try:
-            prefer_video = current_effect_workflow() == WORKFLOW_VIDEO_EFFECT
-            source = bridge.detect_source(prefer_video=prefer_video)
-            state["source"] = source
-            state["in_override"] = None
-            state["out_override"] = None
-            folder = os.path.join(bridge.output_dir(), "frames")
-            frames = bridge.grab_source_frames(
-                folder,
-                source,
-                in_override=state.get("in_override"),
-                out_override=state.get("out_override"),
-            )
-            state["before"] = frames.get("before")
-            state["after"] = frames.get("after")
-            summary = bridge.source_summary(source)
-            set_widget_text(_item(items, "SourceSummary"), summary)
-            set_widget_text(_item(items, "EffectsSourceSummary"), summary)
-            update_thumbs()
-            if prefer_video or (source and not source_is_still(source)):
-                apply_auto_duration(source, "EffectsDuration")
-            log(f"Source: {summary}")
+            workflow = current_effect_workflow()
+            if still_source_mode(state.get("tab"), workflow):
+                source = bridge.detect_source(prefer_still=True)
+            else:
+                source = bridge.detect_source(prefer_video=True)
+            apply_detected_source(source)
         except Exception as error:
+            state["source"] = None
+            update_source_placeholders()
             log(f"Refresh failed: {error}")
+        sync_effect_controls()
+
+    def browse_still(_event=None):
+        if state["running"]:
+            return
+        if not still_source_mode(state.get("tab"), current_effect_workflow()):
+            log("Browse is available for photo workflows")
+            return
+        try:
+            path = request_image_file(fusion)
+            if not path:
+                return
+            source = bridge.file_still_source(path)
+            apply_detected_source(source, log_prefix="Browsed photo")
+        except Exception as error:
+            log(f"Browse failed: {error}")
         sync_effect_controls()
 
     def refresh_bins(_event=None):
@@ -1910,13 +2107,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 motion,
                 custom_prompt=custom,
                 preview=preview,
-                different_out=state.get("different_out"),
                 workflow_mode=workflow_mode,
             )
             settings = current_settings(TAB_EFFECTS)
             request = {
                 "start_path": state["before"],
-                "end_path": state.get("different_out") or (state.get("after") if plan["use_clip_motion"] else None),
+                "end_path": state.get("after") if plan["use_clip_motion"] else None,
                 "preset": plan["transition"],
                 "season_pair": plan.get("season_pair") or season_pair_for_preset(preset_label),
                 "custom_prompt": plan["custom_prompt"],
@@ -2312,7 +2508,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in (0, 1, 2):
             index = state["tab"]
         set_tab(index)
+        update_source_placeholders()
         sync_effect_controls()
+        if index in (TAB_CAMERA, TAB_EFFECTS) and not state["running"]:
+            refresh_source()
 
     def on_model_changed(_event=None):
         if state["running"]:
@@ -2323,48 +2522,14 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
         persist()
 
-    def apply_mark_source(source, which):
-        state["source"] = source
-        state["in_override"] = source.get("in_frame")
-        state["out_override"] = source.get("out_frame")
-        folder = os.path.join(bridge.output_dir(), "frames")
-        frames = bridge.grab_source_frames(
-            folder,
-            source,
-            in_override=state.get("in_override"),
-            out_override=state.get("out_override"),
-        )
-        state["before"] = frames.get("before") or state.get("before")
-        state["after"] = frames.get("after") or state.get("after")
-        summary = bridge.source_summary(source)
-        set_widget_text(_item(items, "SourceSummary"), summary)
-        set_widget_text(_item(items, "EffectsSourceSummary"), summary)
-        update_thumbs()
-        apply_auto_duration(source, "EffectsDuration")
-        log(f"Set {which} at playhead  ·  {summary}")
-
-    def set_in(_event=None):
-        try:
-            source = bridge.set_mark_from_playhead(state.get("source"), "in")
-            apply_mark_source(source, "In")
-        except Exception as error:
-            log(f"Set In failed: {error}")
-
-    def set_out(_event=None):
-        try:
-            source = bridge.set_mark_from_playhead(state.get("source"), "out")
-            apply_mark_source(source, "Out")
-        except Exception as error:
-            log(f"Set Out failed: {error}")
-
-    def different_out(_event=None):
-        paths = bridge.selected_media_paths()
-        if not paths:
-            log("Select a still in the Media Pool to use as the Out photo")
+    def clamp_duration_fields(_event=None):
+        if state["running"]:
             return
-        state["different_out"] = paths[-1]
-        update_thumbs()
-        log(f"Using different Out photo: {state['different_out']}")
+        model_name = _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL)
+        configure_duration_widget(items, model_name, state["duration_kind"], "Duration", "DurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "EffectsDuration", "EffectsDurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
+        persist()
 
     try:
         dispatcher.On.Timeout = on_timeout
@@ -2389,9 +2554,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("Pump", pump),
         ("RefreshSource", refresh_source),
         ("EffectsRefreshSource", refresh_source),
-        ("SetIn", set_in),
-        ("SetOut", set_out),
-        ("DifferentOut", different_out),
+        ("BrowseSource", browse_still),
+        ("EffectsBrowseSource", browse_still),
         ("ApprovePreview", approve_preview),
         ("RegeneratePreview", regenerate_preview),
         ("CancelPreview", cancel_preview),
@@ -2418,8 +2582,24 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     bind_tab_handler()
     try:
         window.On.EffectPreset.CurrentIndexChanged = lambda _e=None: sync_effect_controls()
-        window.On.EffectsWorkflow.CurrentIndexChanged = lambda _e=None: (sync_effect_controls(), refresh_source())
+        window.On.EffectsWorkflow.CurrentIndexChanged = lambda _e=None: (
+            update_source_placeholders(),
+            sync_effect_controls(),
+            refresh_source(),
+        )
         window.On.Model.CurrentIndexChanged = on_model_changed
+        for duration_id in ("Duration", "EffectsDuration", "BatchDuration"):
+            duration_on = getattr(window.On, duration_id, None)
+            if duration_on is None:
+                continue
+            for event_name in ("EditingFinished", "ReturnPressed"):
+                try:
+                    setattr(duration_on, event_name, clamp_duration_fields)
+                except Exception:
+                    try:
+                        duration_on[event_name] = clamp_duration_fields
+                    except Exception:
+                        pass
         window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
         window.On.BatchMode.CurrentIndexChanged = lambda _e=None: (sync_batch_controls(), update_batch_count())
         window.On.PreviewCheck.Clicked = lambda _e=None: set_preview_panel_visible()

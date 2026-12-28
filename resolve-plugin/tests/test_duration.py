@@ -15,14 +15,17 @@ from cinemotion.kling import (
 )
 from cinemotion.ui import (
     DURATION_KIND_COMBO,
-    DURATION_KIND_SPIN,
+    DURATION_KIND_LINE,
+    DURATION_LINE_MAX_SIZE,
+    DURATION_LINE_MIN_SIZE,
     build_main_layout,
     configure_duration_widget,
     create_main_window,
     duration_field_label,
-    duration_spin_attrs,
+    duration_line_attrs,
     duration_widget_candidates,
     read_duration_widget,
+    set_duration_value,
 )
 
 
@@ -32,11 +35,16 @@ class FakeWidget:
         self.kind = kind
         self.ID = spec.get("ID")
         self.Text = spec.get("Text", "")
+        self.PlaceholderText = spec.get("PlaceholderText", "")
         self.Value = spec.get("Value", 0)
         self.Minimum = spec.get("Minimum", 0)
         self.Maximum = spec.get("Maximum", 99)
         self.SingleStep = spec.get("SingleStep", 1)
         self.Suffix = spec.get("Suffix", "")
+        self.Alignment = spec.get("Alignment")
+        self.MinimumSize = spec.get("MinimumSize")
+        self.MaximumSize = spec.get("MaximumSize")
+        self.Events = spec.get("Events")
         self.CurrentText = ""
         self.items = []
         if kind == "ComboBox":
@@ -54,8 +62,8 @@ class FakeWidget:
 
 
 class FakeUI:
-    def __init__(self, spin_box=True):
-        self.spin_box = spin_box
+    def __init__(self, line_edit=True):
+        self.line_edit = line_edit
 
     def VGroup(self, spec, children=None):
         return {"kind": "VGroup", "spec": spec, "children": children or []}
@@ -76,6 +84,8 @@ class FakeUI:
         return FakeWidget(spec, kind="TextEdit")
 
     def LineEdit(self, spec):
+        if not self.line_edit:
+            raise AttributeError("LineEdit")
         return FakeWidget(spec, kind="LineEdit")
 
     def TabBar(self, spec):
@@ -121,24 +131,28 @@ class FakeWindow:
 
 
 class FakeDispatcher:
-    def __init__(self, reject_spin=False):
-        self.reject_spin = reject_spin
+    def __init__(self, reject_line=False):
+        self.reject_line = reject_line
         self.attempts = []
 
-    def _contains_spin(self, node):
+    def _contains_line(self, node):
         if isinstance(node, list):
-            return any(self._contains_spin(child) for child in node)
+            return any(self._contains_line(child) for child in node)
         if isinstance(node, dict):
-            return self._contains_spin(node.get("children") or [])
-        if getattr(node, "kind", None) == "SpinBox":
+            return self._contains_line(node.get("children") or [])
+        if getattr(node, "kind", None) == "LineEdit" and getattr(node, "ID", None) in {
+            "Duration",
+            "EffectsDuration",
+            "BatchDuration",
+        }:
             return True
-        return self._contains_spin(getattr(node, "children", None) or [])
+        return self._contains_line(getattr(node, "children", None) or [])
 
     def AddWindow(self, props, layout):
-        spin = self._contains_spin(layout)
-        self.attempts.append("spin" if spin else "combo")
-        if spin and self.reject_spin:
-            raise RuntimeError("unknown widget SpinBox")
+        line = self._contains_line(layout)
+        self.attempts.append("line" if line else "combo")
+        if line and self.reject_line:
+            raise RuntimeError("unknown widget LineEdit")
         return FakeWindow(layout)
 
 
@@ -146,7 +160,7 @@ class DurationHelperTests(unittest.TestCase):
     def test_default_duration_is_three_seconds(self):
         self.assertEqual(DEFAULT_DURATION, 3)
         self.assertEqual(duration_bounds("kling-4.0")["default"], 3)
-        self.assertEqual(duration_spin_attrs()["Value"], 3)
+        self.assertEqual(duration_line_attrs()["Text"], "3")
         self.assertEqual(duration_field_label("kling-4.0"), "Duration (3–30s)")
         self.assertEqual(duration_label("kling-4.5-preview"), "3–45s")
         self.assertEqual(duration_label("kling-4.0-flash"), "3–20s")
@@ -169,68 +183,81 @@ class DurationHelperTests(unittest.TestCase):
 
 
 class DurationUiTests(unittest.TestCase):
-    def test_layout_uses_spinbox_with_three_second_default(self):
-        ui = FakeUI(spin_box=True)
-        self.assertEqual(duration_widget_candidates(ui)[0], DURATION_KIND_SPIN)
-        layout = build_main_layout(ui, duration_kind=DURATION_KIND_SPIN)
+    def test_layout_uses_lineedit_with_three_second_default(self):
+        ui = FakeUI(line_edit=True)
+        self.assertEqual(duration_widget_candidates(ui)[0], DURATION_KIND_LINE)
+        layout = build_main_layout(ui, duration_kind=DURATION_KIND_LINE)
         window = FakeWindow(layout)
         duration = window.GetItems()["Duration"]
-        self.assertEqual(duration.kind, "SpinBox")
-        self.assertEqual(duration.Minimum, 3)
-        self.assertEqual(duration.Maximum, 30)
-        self.assertEqual(duration.Value, 3)
-        self.assertEqual(duration.Suffix, "")
-        self.assertEqual(duration.Value, 3)
-        self.assertEqual(duration_spin_attrs()["MinimumSize"], [58, 28])
-        self.assertEqual(duration_spin_attrs()["MaximumSize"], [68, 32])
-        self.assertIn("color: #f2f2f2", duration_spin_attrs()["StyleSheet"])
+        self.assertEqual(duration.kind, "LineEdit")
+        self.assertEqual(duration.Text, "3")
+        self.assertEqual(duration.PlaceholderText, "3")
+        self.assertEqual(duration.Alignment, {"AlignHCenter": True, "AlignVCenter": True})
+        self.assertEqual(duration_line_attrs()["MinimumSize"], [52, 28])
+        self.assertEqual(duration_line_attrs()["MaximumSize"], [58, 32])
+        self.assertEqual(DURATION_LINE_MIN_SIZE, [52, 28])
+        self.assertEqual(DURATION_LINE_MAX_SIZE, [58, 32])
+        self.assertIn("color: #f2f2f2", duration_line_attrs()["StyleSheet"])
         self.assertEqual(window.GetItems()["DurationLabel"].Text, "Duration (3–30s)")
-        self.assertEqual(window.GetItems()["EffectsDuration"].Value, 3)
-        self.assertEqual(window.GetItems()["BatchDuration"].Value, 3)
+        self.assertEqual(window.GetItems()["EffectsDuration"].Text, "3")
+        self.assertEqual(window.GetItems()["BatchDuration"].Text, "3")
+        self.assertNotEqual(duration.kind, "SpinBox")
 
-    def test_switching_models_updates_max_and_clamps_value(self):
+    def test_typed_duration_is_read_and_clamped_per_model(self):
+        widget = FakeWidget({"ID": "Duration", "Text": "8"}, kind="LineEdit")
+        self.assertEqual(read_duration_widget(widget, "kling-4.0"), 8)
+        widget.Text = "45"
+        self.assertEqual(read_duration_widget(widget, "kling-4.5-preview"), 45)
+        widget.Text = "31"
+        self.assertEqual(read_duration_widget(widget, "kling-4.0"), 30)
+        widget.Text = "abc"
+        self.assertEqual(read_duration_widget(widget, "kling-4.0"), 3)
+
+    def test_switching_models_updates_label_and_clamps_text(self):
         items = {
-            "Duration": FakeWidget({"ID": "Duration", "Value": 28, "Minimum": 3, "Maximum": 30}, kind="SpinBox"),
+            "Duration": FakeWidget({"ID": "Duration", "Text": "28"}, kind="LineEdit"),
             "DurationLabel": FakeWidget({"ID": "DurationLabel", "Text": "Duration (3–30s)"}, kind="Label"),
         }
-        clamped = configure_duration_widget(items, "kling-4.0-flash", DURATION_KIND_SPIN)
+        clamped = configure_duration_widget(items, "kling-4.0-flash", DURATION_KIND_LINE)
         self.assertEqual(clamped, 20)
-        self.assertEqual(items["Duration"].Maximum, 20)
-        self.assertEqual(items["Duration"].Value, 20)
-        self.assertEqual(items["Duration"].Suffix, "")
+        self.assertEqual(items["Duration"].Text, "20")
         self.assertEqual(items["DurationLabel"].Text, "Duration (3–20s)")
 
-        configure_duration_widget(items, "kling-2.6", DURATION_KIND_SPIN)
-        self.assertEqual(items["Duration"].Minimum, 5)
-        self.assertEqual(items["Duration"].Maximum, 10)
-        self.assertIn(items["Duration"].Value, (5, 10))
+        configure_duration_widget(items, "kling-4.5-preview", DURATION_KIND_LINE)
+        items["Duration"].Text = "45"
+        self.assertEqual(configure_duration_widget(items, "kling-4.5-preview", DURATION_KIND_LINE), 45)
+        self.assertEqual(items["Duration"].Text, "45")
+        self.assertEqual(items["DurationLabel"].Text, "Duration (3–45s)")
+
+        configure_duration_widget(items, "kling-2.6", DURATION_KIND_LINE)
+        self.assertIn(items["Duration"].Text, ("5", "10"))
         self.assertEqual(items["DurationLabel"].Text, "Duration (5 or 10s)")
 
-    def test_spinbox_rejection_falls_back_to_combo(self):
-        ui = FakeUI(spin_box=True)
-        dispatcher = FakeDispatcher(reject_spin=True)
+    def test_lineedit_rejection_falls_back_to_combo(self):
+        ui = FakeUI(line_edit=True)
+        dispatcher = FakeDispatcher(reject_line=True)
         window, _kind = create_main_window(dispatcher, ui)
-        self.assertEqual(dispatcher.attempts[0], "spin")
+        self.assertEqual(dispatcher.attempts[0], "line")
         self.assertIn("combo", dispatcher.attempts)
         self.assertEqual(window.GetItems()["Duration"].kind, "ComboBox")
         self.assertEqual(getattr(window, "_cinemotion_duration_kind"), DURATION_KIND_COMBO)
 
-    def test_read_duration_widget_uses_spinbox_value(self):
-        widget = FakeWidget({"ID": "Duration", "Value": 7}, kind="SpinBox")
-        self.assertEqual(read_duration_widget(widget, "kling-4.0"), 7)
-
-    def test_configure_duration_widget_keeps_numeric_value_visible_with_suffix(self):
-        widget = FakeWidget({"ID": "Duration", "Value": 0, "Minimum": 0, "Maximum": 99, "Suffix": ""}, kind="SpinBox")
+    def test_configure_duration_widget_rewrites_invalid_text_to_default(self):
+        widget = FakeWidget({"ID": "Duration", "Text": ""}, kind="LineEdit")
         items = {
             "Duration": widget,
             "DurationLabel": FakeWidget({"ID": "DurationLabel", "Text": ""}, kind="Label"),
         }
-        clamped = configure_duration_widget(items, "kling-4.0", DURATION_KIND_SPIN)
+        clamped = configure_duration_widget(items, "kling-4.0", DURATION_KIND_LINE)
         self.assertEqual(clamped, 3)
-        self.assertEqual(widget.Value, 3)
-        self.assertEqual(widget.Suffix, "")
-        self.assertEqual(widget.Minimum, 3)
-        self.assertEqual(widget.Maximum, 30)
+        self.assertEqual(widget.Text, "3")
+
+    def test_set_duration_value_writes_lineedit_text(self):
+        items = {"EffectsDuration": FakeWidget({"ID": "EffectsDuration", "Text": "3"}, kind="LineEdit")}
+        self.assertEqual(set_duration_value(items, "EffectsDuration", 8, "kling-4.0"), 8)
+        self.assertEqual(items["EffectsDuration"].Text, "8")
+        self.assertEqual(set_duration_value(items, "EffectsDuration", 99, "kling-4.0"), 30)
+        self.assertEqual(items["EffectsDuration"].Text, "30")
 
 
 class DurationClientForwardingTests(unittest.TestCase):

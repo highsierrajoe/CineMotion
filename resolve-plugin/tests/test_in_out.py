@@ -82,26 +82,27 @@ class InOutSelectionTests(unittest.TestCase):
         self.assertEqual(source["kind"], "media-pool")
         self.assertEqual(source["in_frame"], 0)
         self.assertEqual(source["out_frame"], 48)
+        summary = self.bridge.source_summary(source)
+        self.assertIn("Using full clip (mark I/O in Source Viewer and click Refresh to trim)", summary)
 
-    def test_set_in_out_works_without_refresh_and_updates_duration(self):
-        timeline = self.project.timeline
-        timeline.marks = {}
-        clip = ExportClip(100, 172, name="Living Room")
-        timeline.current_item = clip
-        timeline.GetCurrentVideoItem = lambda: clip
-        timeline.GetSelectedClips = lambda: []
-        timeline.current_frame = 124
-        source = self.bridge.set_mark_from_playhead(None, "in")
-        self.assertEqual(source["kind"], "timeline-clip")
-        self.assertEqual(source["in_frame"], 124)
-        timeline.current_frame = 147
-        source = self.bridge.set_mark_from_playhead(source, "out")
-        self.assertEqual(source["out_frame"], 147)
-        self.assertEqual(duration_seconds_from_frames(124, 147, 24), 1)
-        folder = self.tmp.name
-        frames = self.bridge.grab_source_frames(folder, source)
-        self.assertEqual(clip.exported[0][0], 24)
-        self.assertEqual(clip.exported[1][0], 47)
+    def test_refresh_detects_source_viewer_marks_and_syncs_duration(self):
+        clip = MarkedMediaClip(
+            os.path.join(self.tmp.name, "hero.mov"),
+            marks={"video": {"in": 8, "out": 31}, "audio": {}},
+        )
+        self.project.pool.selected = [clip]
+        source = self.bridge.detect_source(prefer_video=True)
+        self.assertEqual(source["kind"], "media-pool-marks")
+        self.assertEqual(source["in_frame"], 8)
+        self.assertEqual(source["out_frame"], 31)
+        summary = self.bridge.source_summary(source)
+        self.assertIn("Source Viewer In/Out", summary)
+        self.assertIn("In 01:00:00:08", summary)
+        self.assertIn("Out 01:00:01:07", summary)
+        self.assertEqual(self.bridge.source_duration_seconds(source), 1)
+        self.assertEqual(duration_seconds_from_frames(8, 31, 24), 1)
+        frames = self.bridge.grab_source_frames(self.tmp.name, source)
+        self.assertEqual(clip.exported, [8, 31])
         self.assertTrue(os.path.exists(frames["before"]))
         self.assertTrue(os.path.exists(frames["after"]))
 
@@ -112,14 +113,14 @@ class InOutSelectionTests(unittest.TestCase):
         long_span = duration_seconds_from_frames(0, 24 * 40, 24)
         self.assertEqual(clamp_duration(long_span, "kling-4.0"), 30)
 
-    def test_set_duration_value_writes_compact_spinbox(self):
-        class Spin:
-            kind = "SpinBox"
-            Value = 3
+    def test_set_duration_value_writes_compact_lineedit(self):
+        class Line:
+            kind = "LineEdit"
+            Text = "3"
 
-        items = {"EffectsDuration": Spin()}
+        items = {"EffectsDuration": Line()}
         self.assertEqual(set_duration_value(items, "EffectsDuration", 8, "kling-4.0"), 8)
-        self.assertEqual(items["EffectsDuration"].Value, 8)
+        self.assertEqual(items["EffectsDuration"].Text, "8")
 
 
 if __name__ == "__main__":
