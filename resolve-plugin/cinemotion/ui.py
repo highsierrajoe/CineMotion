@@ -83,7 +83,7 @@ APPEND_TO_TIMELINE_DEFAULT = True
 PROGRESS_BAR_WIDTH = 28
 PROGRESS_KIND_NATIVE = "native"
 PROGRESS_KIND_LABEL = "label"
-DURATION_KIND_SPIN = "spin"
+DURATION_KIND_LINE = "line"
 DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
@@ -401,7 +401,7 @@ PROGRESS_BAR_WIDTH = 28
 PROGRESS_KIND_NATIVE = "native"
 PROGRESS_KIND_LABEL = "label"
 PROGRESS_KIND_STYLED = "styled"
-DURATION_KIND_SPIN = "spin"
+DURATION_KIND_LINE = "line"
 DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
@@ -409,8 +409,10 @@ PREVIEW_DEFAULT = False
 WINDOW_GEOMETRY = [120, 60, 820, 760]
 WINDOW_MIN_SIZE = [780, 680]
 DURATION_SUFFIX = ""
-DURATION_SPIN_MIN_SIZE = [58, 28]
-DURATION_SPIN_MAX_SIZE = [68, 32]
+DURATION_LINE_MIN_SIZE = [52, 28]
+DURATION_LINE_MAX_SIZE = [58, 32]
+DURATION_SPIN_MIN_SIZE = DURATION_LINE_MIN_SIZE
+DURATION_SPIN_MAX_SIZE = DURATION_LINE_MAX_SIZE
 CAMERA_MOVE_COMBO_MIN_SIZE = [220, 28]
 CAMERA_MOVE_COMBO_MAX_SIZE = [248, 32]
 PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
@@ -418,13 +420,10 @@ SECTION_LABEL_STYLESHEET = (
     "background: transparent; border: none; padding: 0; "
     "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;"
 )
-SPIN_STYLESHEET = """
-QSpinBox {
+DURATION_LINE_STYLESHEET = """
+QLineEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
-  border-radius: 3px; padding: 2px 16px 2px 6px; min-width: 48px; max-width: 68px;
-}
-QSpinBox QLineEdit {
-  background: transparent; color: #f2f2f2; border: none; padding: 0;
+  border-radius: 3px; padding: 2px 6px; min-width: 52px; max-width: 58px;
 }
 """
 WINDOW_STYLESHEET = """
@@ -433,13 +432,6 @@ QLabel { background: transparent; border: none; padding: 0; color: #ececec; }
 QComboBox, QLineEdit, QTextEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
   border-radius: 3px; padding: 3px 6px;
-}
-QSpinBox {
-  background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
-  border-radius: 3px; padding: 2px 16px 2px 6px; min-width: 48px; max-width: 68px;
-}
-QSpinBox QLineEdit {
-  background: transparent; color: #f2f2f2; border: none; padding: 0;
 }
 QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
@@ -751,14 +743,18 @@ def native_progress_bar_available(ui):
     return callable(getattr(ui, "ProgressBar", None))
 
 
+def native_duration_line_available(ui):
+    return callable(getattr(ui, "LineEdit", None))
+
+
 def native_duration_spin_available(ui):
-    return callable(getattr(ui, "SpinBox", None))
+    return False
 
 
 def duration_widget_candidates(ui):
     kinds = []
-    if native_duration_spin_available(ui):
-        kinds.append(DURATION_KIND_SPIN)
+    if native_duration_line_available(ui):
+        kinds.append(DURATION_KIND_LINE)
     kinds.append(DURATION_KIND_COMBO)
     return kinds
 
@@ -771,30 +767,49 @@ def duration_combo_items(model=DEFAULT_DURATION_MODEL):
     return [str(value) for value in duration_bounds(model)["allowed"]]
 
 
-def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
+def duration_line_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
     bounds = duration_bounds(model)
     return {
         "ID": widget_id,
-        "Minimum": bounds["min"],
-        "Maximum": bounds["max"],
-        "Value": bounds["default"],
-        "SingleStep": 1,
-        "Suffix": DURATION_SUFFIX,
-        "Alignment": {"AlignLeft": True, "AlignVCenter": True},
-        "MinimumSize": list(DURATION_SPIN_MIN_SIZE),
-        "MaximumSize": list(DURATION_SPIN_MAX_SIZE),
-        "StyleSheet": SPIN_STYLESHEET,
+        "Text": str(bounds["default"]),
+        "PlaceholderText": str(bounds["default"]),
+        "Alignment": {"AlignHCenter": True, "AlignVCenter": True},
+        "MinimumSize": list(DURATION_LINE_MIN_SIZE),
+        "MaximumSize": list(DURATION_LINE_MAX_SIZE),
+        "StyleSheet": DURATION_LINE_STYLESHEET,
+        "Events": {"EditingFinished": True, "ReturnPressed": True},
         "Weight": 0,
     }
 
 
+def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
+    """Compatibility alias: Duration now uses a compact LineEdit."""
+    return duration_line_attrs(model, widget_id)
+
+
 def _duration_widget_element(ui, kind, model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
-    if kind == DURATION_KIND_SPIN:
-        factory = getattr(ui, "SpinBox", None)
+    if kind == DURATION_KIND_LINE:
+        factory = getattr(ui, "LineEdit", None)
         if not callable(factory):
-            raise RuntimeError("Fusion UIManager SpinBox is unavailable")
-        return factory(duration_spin_attrs(model, widget_id))
+            raise RuntimeError("Fusion UIManager LineEdit is unavailable")
+        return factory(duration_line_attrs(model, widget_id))
     return ui.ComboBox({"ID": widget_id, "Weight": 0.2})
+
+
+def _widget_text_value(widget):
+    if widget is None:
+        return ""
+    for attr in ("Text", "CurrentText"):
+        value = getattr(widget, attr, None)
+        if value not in (None, ""):
+            return str(value)
+    try:
+        value = widget["Text"]
+        if value not in (None, ""):
+            return str(value)
+    except Exception:
+        pass
+    return ""
 
 
 def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
@@ -805,19 +820,32 @@ def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
         text = getattr(widget, "CurrentText", None)
         if text not in (None, ""):
             return clamp_duration(text, model)
+    text = _widget_text_value(widget)
+    if text:
+        return clamp_duration(text, model)
     value = getattr(widget, "Value", None)
     if value not in (None, ""):
         try:
             return clamp_duration(int(value), model)
         except (TypeError, ValueError):
             pass
-    text = getattr(widget, "CurrentText", None)
-    if text not in (None, ""):
-        return clamp_duration(text, model)
     return duration_bounds(model)["default"]
 
 
-def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="Duration", label_id="DurationLabel"):
+def _write_duration_text(widget, value):
+    text = str(int(value))
+    try:
+        widget.Text = text
+        return True
+    except Exception:
+        try:
+            widget["Text"] = text
+            return True
+        except Exception:
+            return False
+
+
+def configure_duration_widget(items, model, kind=DURATION_KIND_LINE, widget_id="Duration", label_id="DurationLabel"):
     bounds = duration_bounds(model)
     widget = _item(items, widget_id)
     label = _item(items, label_id)
@@ -826,7 +854,7 @@ def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="
         return bounds["default"]
     current = read_duration_widget(widget, model)
     clamped = clamp_duration(current, model)
-    if kind == DURATION_KIND_COMBO or not native_duration_spin_available_widget(widget):
+    if kind == DURATION_KIND_COMBO or native_duration_combo_widget(widget):
         try:
             widget.Clear()
         except Exception:
@@ -837,65 +865,41 @@ def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="
         except Exception:
             pass
         return clamped
+    _write_duration_text(widget, clamped)
     try:
-        widget.Minimum = bounds["min"]
-        widget.Maximum = bounds["max"]
-        widget.SingleStep = 1
-        widget.Suffix = DURATION_SUFFIX
-        widget.Value = clamped
-        try:
-            widget.MinimumSize = list(DURATION_SPIN_MIN_SIZE)
-            widget.MaximumSize = list(DURATION_SPIN_MAX_SIZE)
-        except Exception:
-            pass
+        widget.MinimumSize = list(DURATION_LINE_MIN_SIZE)
+        widget.MaximumSize = list(DURATION_LINE_MAX_SIZE)
     except Exception:
-        try:
-            widget["Minimum"] = bounds["min"]
-            widget["Maximum"] = bounds["max"]
-            widget["Suffix"] = DURATION_SUFFIX
-            widget["Value"] = clamped
-        except Exception:
-            pass
-    try:
-        widget.Value = clamped
-    except Exception:
-        try:
-            widget["Value"] = clamped
-        except Exception:
-            pass
+        pass
     return clamped
 
 
-def set_duration_value(items, widget_id, value, model=DEFAULT_DURATION_MODEL, kind=DURATION_KIND_SPIN):
+def set_duration_value(items, widget_id, value, model=DEFAULT_DURATION_MODEL, kind=DURATION_KIND_LINE):
     widget = _item(items, widget_id)
     clamped = clamp_duration(value, model)
     if widget is None:
         return clamped
-    if kind == DURATION_KIND_COMBO or not native_duration_spin_available_widget(widget):
+    if kind == DURATION_KIND_COMBO or native_duration_combo_widget(widget):
         try:
             widget.CurrentText = str(clamped)
         except Exception:
             pass
         return clamped
-    try:
-        widget.Value = clamped
-    except Exception:
-        try:
-            widget["Value"] = clamped
-        except Exception:
-            pass
+    _write_duration_text(widget, clamped)
     return clamped
 
 
-def native_duration_spin_available_widget(widget):
+def native_duration_combo_widget(widget):
     if widget is None:
         return False
     kind = getattr(widget, "kind", None)
-    if kind == "SpinBox":
-        return True
     if kind == "ComboBox" or hasattr(widget, "AddItems"):
-        return False
-    return hasattr(widget, "Value")
+        return True
+    return False
+
+
+def native_duration_spin_available_widget(widget):
+    return False
 
 
 def progress_widget_candidates(ui):
@@ -1347,7 +1351,7 @@ def build_batch_page(ui, duration_kind):
 
 def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None):
     if duration_kind is None:
-        duration_kind = DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
+        duration_kind = DURATION_KIND_LINE if native_duration_line_available(ui) else DURATION_KIND_COMBO
     tab_factory = getattr(ui, "TabBar", None)
     stack_factory = getattr(ui, "Stack", None)
     pages = [
@@ -1398,7 +1402,7 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
 
 
 def create_main_window(dispatcher, ui):
-    """Create the plugin window, falling back if Fusion rejects SpinBox."""
+    """Create the plugin window, falling back if Fusion rejects LineEdit."""
     last_error = None
     for duration_kind in duration_widget_candidates(ui):
         try:
@@ -1505,7 +1509,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
     window, progress_kind = create_main_window(dispatcher, ui)
     duration_kind = getattr(window, "_cinemotion_duration_kind", None) or (
-        DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
+        DURATION_KIND_LINE if native_duration_line_available(ui) else DURATION_KIND_COMBO
     )
 
     items = window.GetItems()
@@ -2485,6 +2489,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
         persist()
 
+    def clamp_duration_fields(_event=None):
+        if state["running"]:
+            return
+        model_name = _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL)
+        configure_duration_widget(items, model_name, state["duration_kind"], "Duration", "DurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "EffectsDuration", "EffectsDurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
+        persist()
+
     try:
         dispatcher.On.Timeout = on_timeout
     except Exception:
@@ -2542,6 +2555,18 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             refresh_source(),
         )
         window.On.Model.CurrentIndexChanged = on_model_changed
+        for duration_id in ("Duration", "EffectsDuration", "BatchDuration"):
+            duration_on = getattr(window.On, duration_id, None)
+            if duration_on is None:
+                continue
+            for event_name in ("EditingFinished", "ReturnPressed"):
+                try:
+                    setattr(duration_on, event_name, clamp_duration_fields)
+                except Exception:
+                    try:
+                        duration_on[event_name] = clamp_duration_fields
+                    except Exception:
+                        pass
         window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
         window.On.BatchMode.CurrentIndexChanged = lambda _e=None: (sync_batch_controls(), update_batch_count())
         window.On.PreviewCheck.Clicked = lambda _e=None: set_preview_panel_visible()

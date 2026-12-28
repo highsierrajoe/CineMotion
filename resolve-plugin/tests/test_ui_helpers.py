@@ -8,11 +8,11 @@ sys.path.insert(0, ROOT)
 from cinemotion.ui import (
     APPEND_TO_TIMELINE_DEFAULT,
     CARD_STYLESHEET,
-    DURATION_SPIN_MIN_SIZE,
+    DURATION_LINE_MIN_SIZE,
     WINDOW_MIN_SIZE,
     append_checkbox_attrs,
     append_log_line,
-    duration_spin_attrs,
+    duration_line_attrs,
     scroll_log_to_bottom,
     set_generation_controls,
     set_widget_hidden,
@@ -135,13 +135,13 @@ class ResolveUiHelperTests(unittest.TestCase):
         self.assertIn("background: transparent", CARD_STYLESHEET)
         self.assertIn("border: none", CARD_STYLESHEET)
 
-    def test_duration_spin_attrs_keep_value_and_minimum_size(self):
-        attrs = duration_spin_attrs()
-        self.assertEqual(attrs["Value"], 3)
-        self.assertEqual(attrs["Suffix"], "")
-        self.assertEqual(attrs["MinimumSize"], DURATION_SPIN_MIN_SIZE)
-        self.assertEqual(attrs["MinimumSize"], [58, 28])
-        self.assertLessEqual(attrs["MaximumSize"][0], 68)
+    def test_duration_line_attrs_keep_text_and_compact_size(self):
+        attrs = duration_line_attrs()
+        self.assertEqual(attrs["Text"], "3")
+        self.assertEqual(attrs["MinimumSize"], DURATION_LINE_MIN_SIZE)
+        self.assertEqual(attrs["MinimumSize"], [52, 28])
+        self.assertLessEqual(attrs["MaximumSize"][0], 58)
+        self.assertEqual(attrs["Alignment"]["AlignHCenter"], True)
 
     def test_window_creation_attrs_include_geometry_and_minimum_size(self):
         attrs = window_creation_attrs()

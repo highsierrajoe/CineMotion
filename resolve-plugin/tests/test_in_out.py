@@ -113,14 +113,14 @@ class InOutSelectionTests(unittest.TestCase):
         long_span = duration_seconds_from_frames(0, 24 * 40, 24)
         self.assertEqual(clamp_duration(long_span, "kling-4.0"), 30)
 
-    def test_set_duration_value_writes_compact_spinbox(self):
-        class Spin:
-            kind = "SpinBox"
-            Value = 3
+    def test_set_duration_value_writes_compact_lineedit(self):
+        class Line:
+            kind = "LineEdit"
+            Text = "3"
 
-        items = {"EffectsDuration": Spin()}
+        items = {"EffectsDuration": Line()}
         self.assertEqual(set_duration_value(items, "EffectsDuration", 8, "kling-4.0"), 8)
-        self.assertEqual(items["EffectsDuration"].Value, 8)
+        self.assertEqual(items["EffectsDuration"].Text, "8")
 
 
 if __name__ == "__main__":

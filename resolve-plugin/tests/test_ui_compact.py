@@ -8,13 +8,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from cinemotion.ui import (
     CAMERA_MOVE_COMBO_MIN_SIZE,
-    DURATION_SPIN_MAX_SIZE,
-    DURATION_SPIN_MIN_SIZE,
+    DURATION_LINE_MAX_SIZE,
+    DURATION_LINE_MIN_SIZE,
     build_batch_page,
     build_camera_page,
     build_effects_page,
     build_main_layout,
-    duration_spin_attrs,
+    duration_line_attrs,
 )
 from cinemotion.workflow import BATCH_MODE_LABELS, EFFECT_WORKFLOW_LABELS
 from test_timelapse_motion import FakeUI, _collect_ids, _collect_text
@@ -32,39 +32,38 @@ def _spec(node):
         "Suffix": getattr(node, "Suffix", None),
         "Value": getattr(node, "Value", None),
         "Text": getattr(node, "Text", None),
+        "Alignment": getattr(node, "Alignment", None),
     }
 
 
 class CompactLayoutTests(unittest.TestCase):
     def test_camera_move_and_duration_are_left_aligned_and_compact(self):
-        layout = build_camera_page(FakeUI(), "spin")
+        layout = build_camera_page(FakeUI(), "line")
         move = _find_by_id(layout, "Move")
         duration = _find_by_id(layout, "Duration")
         self.assertEqual(_spec(move).get("Weight"), 0)
         self.assertEqual(_spec(move).get("MinimumSize"), CAMERA_MOVE_COMBO_MIN_SIZE)
         self.assertEqual(_spec(duration).get("Weight"), 0)
-        self.assertEqual(_spec(duration).get("MinimumSize"), DURATION_SPIN_MIN_SIZE)
-        self.assertEqual(_spec(duration).get("MaximumSize"), DURATION_SPIN_MAX_SIZE)
-        self.assertEqual(_spec(duration).get("Suffix"), "")
-        self.assertEqual(_spec(duration).get("Value"), 3)
+        self.assertEqual(_spec(duration).get("MinimumSize"), DURATION_LINE_MIN_SIZE)
+        self.assertEqual(_spec(duration).get("MaximumSize"), DURATION_LINE_MAX_SIZE)
+        self.assertEqual(_spec(duration).get("Text"), "3")
+        self.assertEqual(_spec(duration).get("Alignment"), {"AlignHCenter": True, "AlignVCenter": True})
         rows = [node for node in _walk(layout) if isinstance(node, dict) and node.get("kind") == "HGroup"]
         self.assertTrue(any((_spec(row).get("Spacing") == 8) for row in rows))
 
     def test_duration_fields_on_all_tabs_are_two_digit_without_suffix(self):
-        attrs = duration_spin_attrs()
-        self.assertEqual(attrs["Value"], 3)
-        self.assertEqual(attrs["Suffix"], "")
-        self.assertEqual(attrs["MinimumSize"], [58, 28])
-        self.assertEqual(attrs["MaximumSize"], [68, 32])
+        attrs = duration_line_attrs()
+        self.assertEqual(attrs["Text"], "3")
+        self.assertEqual(attrs["MinimumSize"], [52, 28])
+        self.assertEqual(attrs["MaximumSize"], [58, 32])
         layout = build_main_layout(FakeUI())
         for widget_id in ("Duration", "EffectsDuration", "BatchDuration"):
             widget = _find_by_id(layout, widget_id)
-            self.assertEqual(_spec(widget).get("Suffix"), "")
-            self.assertEqual(_spec(widget).get("Value"), 3)
-            self.assertEqual(_spec(widget).get("MaximumSize"), [68, 32])
+            self.assertEqual(_spec(widget).get("Text"), "3")
+            self.assertEqual(_spec(widget).get("MaximumSize"), [58, 32])
 
     def test_effects_tab_has_three_workflows_and_clickable_camera_move(self):
-        layout = build_effects_page(FakeUI(), "spin")
+        layout = build_effects_page(FakeUI(), "line")
         ids = _collect_ids(layout)
         labels = _collect_text(layout)
         self.assertIn("EffectsWorkflow", ids)
@@ -82,7 +81,7 @@ class CompactLayoutTests(unittest.TestCase):
         )
 
     def test_batch_page_lists_four_modes(self):
-        layout = build_batch_page(FakeUI(), "spin")
+        layout = build_batch_page(FakeUI(), "line")
         ids = _collect_ids(layout)
         self.assertIn("BatchMode", ids)
         self.assertIn("BatchMove", ids)
