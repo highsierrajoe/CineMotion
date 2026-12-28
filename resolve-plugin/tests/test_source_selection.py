@@ -1,3 +1,4 @@
+import inspect
 import os
 import sys
 import tempfile
@@ -12,6 +13,9 @@ from cinemotion.ui import (
     IMAGE_SOURCE_PLACEHOLDER,
     VIDEO_SOURCE_PLACEHOLDER,
     request_image_file,
+    run_ui,
+    source_matches_effect_workflow,
+    source_needs_workflow_refresh,
     source_placeholder_text,
     still_source_mode,
 )
@@ -24,7 +28,7 @@ from cinemotion.workflow import (
 )
 from test_in_out import MarkedMediaClip
 from test_resolve_bridge import FakeClip, FakeProject, FakeResolve
-from test_source_grab import ExportClip
+from test_source_grab import ExportClip, NestedFolder
 
 
 class StillClip(FakeClip):
@@ -50,6 +54,15 @@ class FakeFusion:
         if self.error:
             raise self.error
         return self.path
+
+
+class TimelineStillItem(ExportClip):
+    def __init__(self, media, start=0, end=24, name="Still photo"):
+        super().__init__(start, end, path=getattr(media, "_path", None), name=name)
+        self._media = media
+
+    def GetMediaPoolItem(self):
+        return self._media
 
 
 class SourceSelectionTests(unittest.TestCase):
@@ -141,6 +154,89 @@ class SourceSelectionTests(unittest.TestCase):
         self.assertEqual(self.bridge.source_summary(source), "finder.png  ·  Still photo")
         frames = self.bridge.grab_source_frames(self.tmp.name, source)
         self.assertEqual(frames["before"], os.path.abspath(still_path))
+
+    def _bind_media_pool_folder(self, folder):
+        self.project.pool.root = folder
+        self.project.pool.current = folder
+        self.project.pool.GetCurrentFolder = lambda: self.project.pool.current
+        self.project.pool.GetRootFolder = lambda: self.project.pool.root
+
+    def _place_still_on_timeline(self, still):
+        timeline = self.project.timeline
+        timeline.marks = {}
+        timeline.selected = []
+        item = TimelineStillItem(still)
+        timeline.GetCurrentVideoItem = lambda: item
+        timeline.GetSelectedClips = lambda: []
+        return item
+
+    def test_video_detect_finds_marked_clip_when_still_is_selected_and_on_timeline(self):
+        still_path = self._still_path("hero.jpg")
+        still = StillClip(still_path)
+        marked = MarkedMediaClip(
+            os.path.join(self.tmp.name, "hero.mov"),
+            marks={"video": {"in": 8, "out": 31}, "audio": {}},
+            name="hero.mov",
+        )
+        folder = NestedFolder("Master", clips=[still, marked])
+        self._bind_media_pool_folder(folder)
+        self.project.pool.selected = [still]
+        self._place_still_on_timeline(still)
+
+        source = self.bridge.detect_video_source()
+        self.assertEqual(source["kind"], "media-pool-marks")
+        self.assertFalse(source["still"])
+        self.assertEqual(source["name"], "hero.mov")
+        self.assertEqual(source["in_frame"], 8)
+        self.assertEqual(source["out_frame"], 31)
+        self.assertNotEqual(source.get("type"), "still")
+
+    def test_video_detect_raises_when_only_a_timeline_still_is_available(self):
+        still = StillClip(self._still_path("only-still.jpg"))
+        folder = NestedFolder("Master", clips=[still])
+        self._bind_media_pool_folder(folder)
+        self.project.pool.selected = [still]
+        self._place_still_on_timeline(still)
+
+        with self.assertRaises(ResolveBridgeError) as raised:
+            self.bridge.detect_video_source()
+        self.assertIn("Mark I / O on a video clip", str(raised.exception))
+
+    def test_switching_from_image_workflow_to_video_replaces_stale_still_source(self):
+        still_path = self._still_path("loaded.jpg")
+        still = StillClip(still_path)
+        marked = MarkedMediaClip(
+            os.path.join(self.tmp.name, "take.mov"),
+            marks={"video": {"in": 4, "out": 27}, "audio": {}},
+            name="take.mov",
+        )
+        folder = NestedFolder("Master", clips=[still, marked])
+        self._bind_media_pool_folder(folder)
+        self.project.pool.selected = [still]
+        self._place_still_on_timeline(still)
+
+        loaded = self.bridge.detect_source(prefer_still=True)
+        self.assertTrue(loaded["still"])
+        self.assertTrue(source_matches_effect_workflow(loaded, WORKFLOW_IMAGE_MOVE_EFFECT))
+        self.assertTrue(source_needs_workflow_refresh(loaded, WORKFLOW_VIDEO_EFFECT))
+
+        if source_needs_workflow_refresh(loaded, WORKFLOW_VIDEO_EFFECT):
+            refreshed = self.bridge.detect_source(prefer_video=True)
+        else:
+            refreshed = loaded
+        if refreshed and not source_matches_effect_workflow(refreshed, WORKFLOW_VIDEO_EFFECT):
+            refreshed = None
+
+        self.assertIsNotNone(refreshed)
+        self.assertFalse(refreshed["still"])
+        self.assertEqual(refreshed["kind"], "media-pool-marks")
+        self.assertEqual(refreshed["name"], "take.mov")
+        self.assertTrue(source_matches_effect_workflow(refreshed, WORKFLOW_VIDEO_EFFECT))
+        self.assertFalse(source_needs_workflow_refresh(refreshed, WORKFLOW_VIDEO_EFFECT))
+        source = inspect.getsource(run_ui)
+        self.assertIn("source_needs_workflow_refresh", source)
+        self.assertIn("on_effects_workflow_changed", source)
+        self.assertIn("refresh_source()", source)
 
     def test_browse_rejects_non_image_files(self):
         path = os.path.join(self.tmp.name, "clip.mov")
