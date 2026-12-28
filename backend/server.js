@@ -37,6 +37,7 @@ const {
   normalizeTimelapseMotion,
   requestedTimelapseMotion,
   isMovingTwilightRequest,
+  truthyFlag,
 } = require('./src/movingTwilight');
 
 const config = loadConfig();
@@ -296,12 +297,14 @@ async function handleGenerateVideo(req, res) {
       timelapseMotion,
       hasEndImage: Boolean(endImage),
     })) {
+      const pauseForPreview = truthyFlag(req.body.pauseForPreview);
       const job = movingTwilight.start({
         startImage,
         prompt,
         customPrompt: req.body.customPrompt,
         timelapseMotion,
         settings,
+        pauseForPreview,
       });
       return res.json({
         jobId: job.id,
@@ -313,6 +316,7 @@ async function handleGenerateVideo(req, res) {
         stageLabel: job.stageLabel,
         progress: job.progress,
         timelapseMotion,
+        pauseForPreview,
       });
     }
 
@@ -374,6 +378,7 @@ app.get('/api/status/:jobId', async (req, res) => {
     const job = jobs.get(req.params.jobId);
     if (!job) return res.status(404).json({ error: 'Job not found' });
     if (job.pipeline === 'moving-twilight') {
+      const previewReady = Boolean(job.previewReady && job.status === 'awaiting_preview');
       return res.json({
         jobId: job.id,
         status: job.status,
@@ -385,6 +390,10 @@ app.get('/api/status/:jobId', async (req, res) => {
         pipeline: job.pipeline,
         timelapseMotion: job.timelapseMotion,
         endFrameProvider: job.endFrameProvider || null,
+        pauseForPreview: Boolean(job.pauseForPreview),
+        previewReady,
+        startFrameUrl: previewReady ? `/api/moving-twilight/${job.id}/preview/start` : null,
+        endFrameUrl: previewReady ? `/api/moving-twilight/${job.id}/preview/end` : null,
         code: job.errorCode || undefined,
         model: job.errorModel || job.settings?.model,
         provider: job.errorProvider || undefined,
@@ -411,9 +420,13 @@ app.get('/api/status/:jobId', async (req, res) => {
   }
 });
 
-app.post('/api/cancel/:jobId', (req, res) => {
+app.post('/api/cancel/:jobId', async (req, res) => {
   const job = jobs.cancel(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
+  if (job.workDir) {
+    await fs.rm(job.workDir, { recursive: true, force: true }).catch(() => {});
+    jobs.update(job.id, { workDir: null, tempCleaned: true, previewReady: false });
+  }
   res.json({
     jobId: job.id,
     status: job.status,
@@ -421,6 +434,58 @@ app.post('/api/cancel/:jobId', (req, res) => {
     stageLabel: job.stageLabel || 'Stopped',
     error: job.error,
   });
+});
+
+app.get('/api/moving-twilight/:jobId/preview/:which', async (req, res) => {
+  try {
+    const which = String(req.params.which || '').toLowerCase();
+    if (which !== 'start' && which !== 'end') {
+      return res.status(400).json({ error: 'Preview frame must be start or end' });
+    }
+    const filePath = movingTwilight.previewPath(req.params.jobId, which);
+    if (!filePath) return res.status(404).json({ error: 'Preview frame not found' });
+    const buffer = await fs.readFile(filePath);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.send(buffer);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+app.post('/api/moving-twilight/:jobId/continue', (req, res) => {
+  try {
+    const job = movingTwilight.continueJob(req.params.jobId);
+    res.json({
+      jobId: job.id,
+      status: job.status,
+      pipeline: job.pipeline,
+      stage: job.stage,
+      stageLabel: job.stageLabel,
+      progress: job.progress,
+      message: 'Moving twilight timelapse continued',
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+app.post('/api/moving-twilight/:jobId/regenerate-end-frame', async (req, res) => {
+  try {
+    const job = await movingTwilight.regenerateEndFrame(req.params.jobId, req.body?.customPrompt);
+    res.json({
+      jobId: job.id,
+      status: job.status,
+      pipeline: job.pipeline,
+      previewReady: true,
+      startFrameUrl: `/api/moving-twilight/${job.id}/preview/start`,
+      endFrameUrl: `/api/moving-twilight/${job.id}/preview/end`,
+      endFrameProvider: job.endFrameProvider || null,
+      stageLabel: job.stageLabel,
+      progress: job.progress,
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
 });
 
 app.get('/api/download/:jobId', async (req, res) => {

@@ -46,6 +46,17 @@ class FakeUI:
     def TextEdit(self, spec):
         return type("W", (), spec)()
 
+    def LineEdit(self, spec):
+        return type("W", (), spec)()
+
+    def TabBar(self, spec):
+        return type("W", (), spec)()
+
+    def Stack(self, spec, children=None):
+        widget = type("W", (), spec)()
+        widget.children = children or []
+        return widget
+
     def Button(self, spec):
         return type("W", (), spec)()
 
@@ -64,6 +75,9 @@ def _collect_ids(node, found=None):
     widget_id = getattr(node, "ID", None)
     if widget_id:
         found.append(widget_id)
+    children = getattr(node, "children", None)
+    if children:
+        _collect_ids(children, found)
     return found
 
 
@@ -82,6 +96,9 @@ def _collect_text(node, found=None):
     text = getattr(node, "Text", None)
     if text:
         found.append(text)
+    children = getattr(node, "children", None)
+    if children:
+        _collect_text(children, found)
     return found
 
 

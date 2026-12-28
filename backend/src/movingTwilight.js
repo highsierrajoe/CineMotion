@@ -34,6 +34,18 @@ const STAGES = {
   4: { stage: 4, stageLabel: 'Rendering moving twilight timelapse', progress: 70 },
 };
 
+const PREVIEW_STAGE = {
+  stage: 3,
+  stageLabel: 'Ready for review',
+  progress: 64,
+};
+
+function truthyFlag(value) {
+  if (value === true || value === 1) return true;
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  return raw === 'true' || raw === '1' || raw === 'yes' || raw === 'on';
+}
+
 class CancellationError extends Error {
   constructor(message = 'Generation stopped') {
     super(message);
@@ -246,28 +258,103 @@ function createMovingTwilightOrchestrator(options = {}) {
           provider: generated?.provider,
         });
       }
+      const twilightPath = path.join(workDir, 'twilight.jpg');
+      await fs.writeFile(twilightPath, generated.buffer);
+      const startPreviewPath = path.join(workDir, 'preview-start.jpg');
+      const endPreviewPath = path.join(workDir, 'preview-end.jpg');
+      await fs.writeFile(startPreviewPath, firstFrame.buffer);
+      await fs.writeFile(endPreviewPath, generated.buffer);
       const twilightFrame = await prepareFromBuffer(generated.buffer);
       jobs.update(jobId, {
         endFrameProvider: generated.provider,
         progress: 64,
+        firstFramePath: frames.firstPath,
+        lastDayFramePath: frames.lastPath,
+        twilightFramePath: twilightPath,
+        startPreviewPath,
+        endPreviewPath,
+        customPrompt: params.customPrompt || '',
+        prompt: params.prompt,
+        pauseParams: {
+          prompt: params.prompt,
+          customPrompt: params.customPrompt,
+          settings: params.settings || {},
+        },
       });
       assertNotCancelled(jobId);
 
-      const stage4 = selectStage4Settings(params.settings || {});
+      if (params.pauseForPreview) {
+        jobs.update(jobId, {
+          status: 'awaiting_preview',
+          previewReady: true,
+          pausedForPreview: true,
+          stage: PREVIEW_STAGE.stage,
+          stageLabel: PREVIEW_STAGE.stageLabel,
+          progress: PREVIEW_STAGE.progress,
+        });
+        return;
+      }
+
+      await finishStage4(jobId, {
+        firstFrame,
+        twilightFrame,
+        prompt: params.prompt,
+        customPrompt: params.customPrompt,
+        settings: params.settings || {},
+        endFrameProvider: generated.provider,
+      });
+    } catch (error) {
+      const cancelled = error instanceof CancellationError || jobs.get(jobId)?.cancelled;
+      const details = cancelled
+        ? { error: 'Generation stopped', errorCode: 'cancelled', errorStatus: 499 }
+        : errorDetails(error);
+      jobs.update(jobId, {
+        status: 'failed',
+        progress: jobs.get(jobId)?.progress || 0,
+        stageLabel: cancelled ? 'Stopped' : (jobs.get(jobId)?.stageLabel || 'Failed'),
+        videoUrl: null,
+        previewReady: false,
+        ...details,
+      });
+      await removeDir(workDir);
+      jobs.update(jobId, { workDir: null, tempCleaned: true });
+    } finally {
+      const job = jobs.get(jobId);
+      if (job?.status !== 'awaiting_preview') {
+        await removeDir(workDir);
+        jobs.update(jobId, { workDir: null, tempCleaned: true });
+      }
+    }
+  }
+
+  async function finishStage4(jobId, params) {
+    const job = jobs.get(jobId);
+    const workDir = job?.workDir;
+    try {
+      assertNotCancelled(jobId);
+      const firstFrame = params.firstFrame
+        || await prepareFromPath(job.firstFramePath);
+      const twilightFrame = params.twilightFrame
+        || await prepareFromPath(job.twilightFramePath);
+      const settings = params.settings || job.pauseParams?.settings || job.settings || {};
+      const stage4 = selectStage4Settings(settings);
       const twilightPrompt = (params.prompt && String(params.prompt).trim())
+        || (job.prompt && String(job.prompt).trim())
         || buildTransitionPrompt({
           transition: 'day-to-night',
           duration: stage4.duration,
-          customPrompt: params.customPrompt,
+          customPrompt: params.customPrompt || job.customPrompt,
           hasEndFrame: true,
         });
       setStage(jobId, 4, {
         stage4Model: stage4.model,
+        previewReady: false,
+        pausedForPreview: false,
         settings: {
-          ...(jobs.get(jobId)?.settings || {}),
+          ...(job.settings || {}),
           ...stage4,
           model: stage4.model,
-          endFrameProvider: generated.provider,
+          endFrameProvider: params.endFrameProvider || job.endFrameProvider,
         },
       });
       const createdFinal = await kling.createImageToVideo({
@@ -276,7 +363,7 @@ function createMovingTwilightOrchestrator(options = {}) {
         prompt: twilightPrompt,
         feature: 'transition',
         movement: 'day-to-night',
-        aspectRatio: params.settings?.aspectRatio,
+        aspectRatio: settings.aspectRatio,
         ...stage4,
       });
       jobs.update(jobId, {
@@ -296,6 +383,7 @@ function createMovingTwilightOrchestrator(options = {}) {
         stageLabel: 'Rendering moving twilight timelapse',
         videoUrl: finalTask.videoUrl,
         error: null,
+        previewReady: false,
       });
     } catch (error) {
       const cancelled = error instanceof CancellationError || jobs.get(jobId)?.cancelled;
@@ -307,12 +395,96 @@ function createMovingTwilightOrchestrator(options = {}) {
         progress: jobs.get(jobId)?.progress || 0,
         stageLabel: cancelled ? 'Stopped' : (jobs.get(jobId)?.stageLabel || 'Failed'),
         videoUrl: null,
+        previewReady: false,
         ...details,
       });
     } finally {
       await removeDir(workDir);
       jobs.update(jobId, { workDir: null, tempCleaned: true });
     }
+  }
+
+  async function regenerateEndFrame(jobId, customPrompt) {
+    const job = jobs.get(jobId);
+    if (!job || job.pipeline !== 'moving-twilight') {
+      const error = new Error('Moving twilight job not found');
+      error.status = 404;
+      throw error;
+    }
+    if (job.status !== 'awaiting_preview') {
+      const error = new Error('This job is not waiting for end-frame review');
+      error.status = 409;
+      throw error;
+    }
+    assertNotCancelled(jobId);
+    const lastDayFrame = await prepareFromPath(job.lastDayFramePath);
+    const nextCustom = customPrompt != null ? customPrompt : job.customPrompt;
+    const endPrompt = buildEndFramePrompt({
+      transition: 'day-to-night',
+      customPrompt: nextCustom,
+    });
+    setStage(jobId, 3);
+    const generated = await endFrames.generate({
+      startImage: lastDayFrame,
+      prompt: endPrompt,
+      aspectRatio: job.pauseParams?.settings?.aspectRatio || job.settings?.aspectRatio,
+      width: lastDayFrame.width,
+      height: lastDayFrame.height,
+    });
+    if (!generated?.buffer) {
+      throw new EndFrameError('Twilight end-frame generation returned no image.', {
+        status: 502,
+        provider: generated?.provider,
+      });
+    }
+    await fs.writeFile(job.twilightFramePath, generated.buffer);
+    await fs.writeFile(job.endPreviewPath, generated.buffer);
+    jobs.update(jobId, {
+      status: 'awaiting_preview',
+      previewReady: true,
+      pausedForPreview: true,
+      endFrameProvider: generated.provider,
+      customPrompt: nextCustom || '',
+      stage: PREVIEW_STAGE.stage,
+      stageLabel: PREVIEW_STAGE.stageLabel,
+      progress: PREVIEW_STAGE.progress,
+    });
+    return jobs.get(jobId);
+  }
+
+  function continueJob(jobId) {
+    const job = jobs.get(jobId);
+    if (!job || job.pipeline !== 'moving-twilight') {
+      const error = new Error('Moving twilight job not found');
+      error.status = 404;
+      throw error;
+    }
+    if (job.status !== 'awaiting_preview') {
+      const error = new Error('This job is not waiting for end-frame review');
+      error.status = 409;
+      throw error;
+    }
+    jobs.update(jobId, {
+      status: 'processing',
+      previewReady: false,
+      pausedForPreview: false,
+    });
+    const pending = finishStage4(jobId, {
+      prompt: job.prompt,
+      customPrompt: job.customPrompt,
+      settings: job.pauseParams?.settings || job.settings || {},
+      endFrameProvider: job.endFrameProvider,
+    });
+    job.pending = pending;
+    return jobs.get(jobId);
+  }
+
+  function previewPath(jobId, which) {
+    const job = jobs.get(jobId);
+    if (!job) return null;
+    if (which === 'start') return job.startPreviewPath || null;
+    if (which === 'end') return job.endPreviewPath || null;
+    return null;
   }
 
   function start(params) {
@@ -331,6 +503,8 @@ function createMovingTwilightOrchestrator(options = {}) {
       settings: params.settings || {},
       videoUrl: null,
       cancelled: false,
+      pauseForPreview: Boolean(params.pauseForPreview),
+      previewReady: false,
     });
     const pending = run(job.id, params);
     job.pending = pending;
@@ -340,6 +514,9 @@ function createMovingTwilightOrchestrator(options = {}) {
   return {
     start,
     run,
+    continueJob,
+    regenerateEndFrame,
+    previewPath,
     selectStage1Settings,
     selectStage4Settings,
   };
@@ -349,6 +526,8 @@ module.exports = {
   TIMELAPSE_MOTIONS,
   MOVING_MOTIONS,
   STAGES,
+  PREVIEW_STAGE,
+  truthyFlag,
   CancellationError,
   FfmpegError,
   normalizeTimelapseMotion,

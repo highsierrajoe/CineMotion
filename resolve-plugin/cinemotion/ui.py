@@ -13,6 +13,13 @@ import threading
 import time
 import traceback
 
+from .batch import (
+    batch_progress_label,
+    collect_batch_stills,
+    failed_items,
+    run_batch,
+    summarize_results,
+)
 from .client import CineMotionClient
 from .kling import (
     GenerationCancelled,
@@ -21,16 +28,42 @@ from .kling import (
     duration_label,
     raise_if_stopped,
 )
-from .media import allocate_clip_path
+from .media import allocate_clip_path, allocate_unique_path
+from .prefs import load_prefs, save_prefs
+from .progress_ui import (
+    PROGRESS_TRACK_WIDTH,
+    apply_styled_progress,
+    progress_fill_width,
+    progress_status_label as styled_progress_status_label,
+    styled_progress_elements,
+)
 from .prompts import (
+    DEFAULT_EFFECT_PRESET_LABEL,
     DEFAULT_TIMELAPSE_MOTION_LABEL,
+    EFFECT_PRESET_LABELS,
     LISTED_CAMERA_MOVES,
     SEASON_PAIRS,
     TIMELAPSE_MOTION_LABELS,
-    TRANSITIONS,
+    normalize_effect_preset,
     normalize_timelapse_motion,
 )
-from .resolve_bridge import ResolveBridge, ResolveBridgeError
+from .resolve_bridge import ResolveBridge, ResolveBridgeError, unique_frame_path
+from .workflow import (
+    TAB_BATCH,
+    TAB_CAMERA,
+    TAB_EFFECTS,
+    TAB_LABELS,
+    camera_motion_enabled,
+    image_progress_for_stage,
+    image_stage_for_status,
+    plan_generation,
+    preview_html,
+    season_enabled,
+    source_is_still,
+    thumbnail_html,
+    video_progress_for_stage,
+    video_stage_for_status,
+)
 
 APPEND_TO_TIMELINE_DEFAULT = True
 PROGRESS_BAR_WIDTH = 28
@@ -348,6 +381,72 @@ def _dispatcher(ui, bmd=None):
     return factory(ui)
 
 
+
+APPEND_TO_TIMELINE_DEFAULT = True
+PROGRESS_BAR_WIDTH = 28
+PROGRESS_KIND_NATIVE = "native"
+PROGRESS_KIND_LABEL = "label"
+PROGRESS_KIND_STYLED = "styled"
+DURATION_KIND_SPIN = "spin"
+DURATION_KIND_COMBO = "combo"
+DEFAULT_DURATION_MODEL = "kling-4.0"
+PLACEHOLDER_PROGRESS_VALUES = {0, 50}
+PREVIEW_DEFAULT = False
+WINDOW_STYLESHEET = """
+QWidget { background-color: #1b1b1b; color: #ececec; font-size: 12px; }
+QLabel { color: #ececec; }
+QComboBox, QSpinBox, QLineEdit, QTextEdit {
+  background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
+  border-radius: 3px; padding: 3px 6px;
+}
+QPushButton {
+  background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
+  border-radius: 3px; padding: 5px 10px;
+}
+QPushButton:hover { border-color: #e07a2f; }
+QCheckBox { color: #ececec; }
+QTabBar::tab {
+  background: #252525; color: #cfcfcf; padding: 6px 12px; border: 1px solid #3a3a3a;
+}
+QTabBar::tab:selected { background: #2f2f2f; color: #ffffff; border-bottom: 2px solid #e07a2f; }
+"""
+CARD_STYLESHEET = "background-color: #242424; border: 1px solid #3a3a3a; border-radius: 6px; padding: 8px;"
+ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
+GENERATION_CONTROL_IDS = (
+    "RefreshSource",
+    "SetIn",
+    "SetOut",
+    "Generate",
+    "EffectsGenerate",
+    "Move",
+    "EffectPreset",
+    "TimelapseMotion",
+    "Season",
+    "CustomPrompt",
+    "PreviewCheck",
+    "DifferentOut",
+    "Duration",
+    "EffectsDuration",
+    "BatchDuration",
+    "Resolution",
+    "Mode",
+    "Model",
+    "Append",
+    "BatchBin",
+    "BatchRefresh",
+    "BatchMode",
+    "BatchMove",
+    "BatchEffect",
+    "BatchPrompt",
+    "BatchResolution",
+    "BatchOutputBin",
+    "BatchGenerate",
+    "RetryFailed",
+    "ApprovePreview",
+    "RegeneratePreview",
+    "CancelPreview",
+)
+
 def append_checkbox_attrs():
     return {
         "ID": "Append",
@@ -393,7 +492,11 @@ def set_generation_controls(items, running):
     for widget_id in GENERATION_CONTROL_IDS:
         set_widget_enabled(_item(items, widget_id), not running)
     set_widget_enabled(_item(items, "Stop"), running)
+    set_widget_enabled(_item(items, "EffectsStop"), running)
+    set_widget_enabled(_item(items, "BatchCancel"), running)
     set_widget_enabled(_item(items, "Close"), True)
+    set_widget_enabled(_item(items, "EffectsClose"), True)
+    set_widget_enabled(_item(items, "BatchClose"), True)
 
 
 def scroll_log_to_bottom(log_widget):
@@ -470,9 +573,7 @@ def progress_bar_text(percent, width=PROGRESS_BAR_WIDTH):
 
 
 def progress_status_label(stage, elapsed_seconds=0, percent=0):
-    stage_text = str(stage or "Idle").strip() or "Idle"
-    elapsed = max(0, int(elapsed_seconds or 0))
-    return f"{stage_text}  ·  {elapsed}s  ·  {clamp_progress(percent)}%"
+    return styled_progress_status_label(stage, elapsed_seconds, percent)
 
 
 def _parse_progress_value(raw):
@@ -531,10 +632,10 @@ def duration_combo_items(model=DEFAULT_DURATION_MODEL):
     return [str(value) for value in duration_bounds(model)["allowed"]]
 
 
-def duration_spin_attrs(model=DEFAULT_DURATION_MODEL):
+def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
     bounds = duration_bounds(model)
     return {
-        "ID": "Duration",
+        "ID": widget_id,
         "Minimum": bounds["min"],
         "Maximum": bounds["max"],
         "Value": bounds["default"],
@@ -544,13 +645,13 @@ def duration_spin_attrs(model=DEFAULT_DURATION_MODEL):
     }
 
 
-def _duration_widget_element(ui, kind, model=DEFAULT_DURATION_MODEL):
+def _duration_widget_element(ui, kind, model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
     if kind == DURATION_KIND_SPIN:
         factory = getattr(ui, "SpinBox", None)
         if not callable(factory):
             raise RuntimeError("Fusion UIManager SpinBox is unavailable")
-        return factory(duration_spin_attrs(model))
-    return ui.ComboBox({"ID": "Duration", "Weight": 0.2})
+        return factory(duration_spin_attrs(model, widget_id))
+    return ui.ComboBox({"ID": widget_id, "Weight": 0.2})
 
 
 def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
@@ -573,10 +674,10 @@ def read_duration_widget(widget, model=DEFAULT_DURATION_MODEL):
     return duration_bounds(model)["default"]
 
 
-def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN):
+def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="Duration", label_id="DurationLabel"):
     bounds = duration_bounds(model)
-    widget = _item(items, "Duration")
-    label = _item(items, "DurationLabel")
+    widget = _item(items, widget_id)
+    label = _item(items, label_id)
     set_widget_text(label, duration_field_label(model))
     if widget is None:
         return bounds["default"]
@@ -621,30 +722,11 @@ def native_duration_spin_available_widget(widget):
 
 
 def progress_widget_candidates(ui):
-    kinds = []
-    if native_progress_bar_available(ui):
-        kinds.append(PROGRESS_KIND_NATIVE)
-    kinds.append(PROGRESS_KIND_LABEL)
-    return kinds
+    return [PROGRESS_KIND_STYLED]
 
 
-def _progress_bar_element(ui, kind):
-    if kind == PROGRESS_KIND_NATIVE:
-        factory = getattr(ui, "ProgressBar", None)
-        if not callable(factory):
-            raise RuntimeError("Fusion UIManager ProgressBar is unavailable")
-        return factory({
-            "ID": "Progress",
-            "Minimum": 0,
-            "Maximum": 100,
-            "Value": 0,
-            "Weight": 0,
-        })
-    return ui.Label({
-        "ID": "Progress",
-        "Text": progress_bar_text(0),
-        "Weight": 0,
-    })
+def _progress_bar_element(ui, kind, prefix="Video"):
+    return styled_progress_elements(ui, prefix)
 
 
 def set_widget_text(widget, text):
@@ -676,95 +758,244 @@ def set_widget_value(widget, value):
         pass
 
 
-def apply_progress(items, kind, percent, status_text):
+def apply_progress(items, kind, percent, status_text, prefix="Video"):
     percent = clamp_progress(percent)
+    apply_styled_progress(items, prefix, percent, status_text)
+    # Keep legacy Progress widgets in tests that still look them up.
     set_widget_text(_item(items, "ProgressStatus"), status_text)
     bar = _item(items, "Progress")
-    if kind == PROGRESS_KIND_NATIVE:
-        set_widget_value(bar, percent)
-        return percent
-    set_widget_text(bar, progress_bar_text(percent))
+    if bar is not None:
+        if kind == PROGRESS_KIND_NATIVE:
+            set_widget_value(bar, percent)
+        else:
+            set_widget_text(bar, progress_bar_text(percent))
     return percent
 
 
-def reset_progress(items, kind, stage="Idle"):
-    return apply_progress(items, kind, 0, progress_status_label(stage, 0, 0))
+def reset_progress(items, kind, stage="Idle", prefix="Video"):
+    return apply_progress(items, kind, 0, progress_status_label(stage, 0, 0), prefix=prefix)
 
 
-def build_main_layout(ui, progress_kind=PROGRESS_KIND_LABEL, duration_kind=None):
+def _section_label(ui, text):
+    return ui.Label({
+        "Text": text,
+        "Weight": 0,
+        "StyleSheet": "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;",
+    })
+
+
+def _source_card(ui, effects=False):
+    children = [
+        ui.HGroup({"Weight": 0}, [
+            _section_label(ui, "Source"),
+            ui.Button({"ID": "EffectsRefreshSource" if effects else "RefreshSource", "Text": "Refresh", "Weight": 0}),
+        ]),
+        ui.Label({
+            "ID": "EffectsSourceSummary" if effects else "SourceSummary",
+            "Text": "Refresh to detect the active clip, marks, or still.",
+            "WordWrap": True,
+            "Weight": 0,
+        }),
+    ]
+    if effects:
+        children.extend([
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5}),
+                ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Button({"ID": "SetIn", "Text": "Set In @ Playhead"}),
+                ui.Button({"ID": "SetOut", "Text": "Set Out @ Playhead"}),
+                ui.Button({"ID": "DifferentOut", "Text": "Use a different Out photo"}),
+            ]),
+        ])
+    return ui.VGroup({
+        "ID": "EffectsSourceCard" if effects else "SourceCard",
+        "Weight": 0,
+        "Spacing": 6,
+        "StyleSheet": CARD_STYLESHEET,
+    }, children)
+
+
+def build_camera_page(ui, duration_kind):
+    return ui.VGroup({"ID": "CameraPage", "Spacing": 8}, [
+        _source_card(ui, effects=False),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Camera Move", "Weight": 0.3}),
+            ui.ComboBox({"ID": "Move", "Weight": 0.7}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"ID": "DurationLabel", "Text": duration_field_label(), "Weight": 0.4}),
+            _duration_widget_element(ui, duration_kind),
+        ]),
+        ui.CheckBox(append_checkbox_attrs()),
+        ui.Label({"ID": "VideoStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        styled_progress_elements(ui, "Video"),
+        ui.HGroup({"Weight": 0}, [
+            ui.Button({"ID": "Generate", "Text": "Generate", "StyleSheet": ACCENT_BUTTON}),
+            ui.Button({"ID": "Stop", "Text": "Stop", "Enabled": False}),
+            ui.Button({"ID": "Close", "Text": "Close"}),
+        ]),
+    ])
+
+
+def build_effects_page(ui, duration_kind):
+    return ui.VGroup({"ID": "EffectsPage", "Spacing": 8}, [
+        _source_card(ui, effects=True),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Effect Preset", "Weight": 0.3}),
+            ui.ComboBox({"ID": "EffectPreset", "Weight": 0.7}),
+        ]),
+        ui.HGroup({"ID": "TimelapseMotionRow", "Weight": 0}, [
+            ui.Label({"ID": "TimelapseMotionLabel", "Text": "Camera Motion", "Weight": 0.3}),
+            ui.ComboBox({"ID": "TimelapseMotion", "Weight": 0.7}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"ID": "SeasonLabel", "Text": "Season Pair", "Weight": 0.3}),
+            ui.ComboBox({"ID": "Season", "Weight": 0.7}),
+        ]),
+        ui.Label({"Text": "Custom Prompt", "Weight": 0}),
+        ui.LineEdit({"ID": "CustomPrompt", "PlaceholderText": "Required for Custom; otherwise added as creative direction", "Weight": 0}),
+        ui.CheckBox({
+            "ID": "PreviewCheck",
+            "Text": "Preview AI end frame before sending to Kling",
+            "Checked": PREVIEW_DEFAULT,
+            "Weight": 0,
+        }),
+        ui.VGroup({"ID": "PreviewPanel", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            _section_label(ui, "Start / AI End preview"),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"ID": "PreviewStart", "Text": "Start", "Weight": 0.5}),
+                ui.Label({"ID": "PreviewEnd", "Text": "AI End", "Weight": 0.5}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Button({"ID": "ApprovePreview", "Text": "Approve & Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
+                ui.Button({"ID": "RegeneratePreview", "Text": "Regenerate", "Enabled": False}),
+                ui.Button({"ID": "CancelPreview", "Text": "Cancel", "Enabled": False}),
+            ]),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"ID": "EffectsDurationLabel", "Text": duration_field_label(), "Weight": 0.35}),
+            _duration_widget_element(ui, duration_kind, widget_id="EffectsDuration"),
+        ]),
+        ui.Label({"ID": "ImageStatus", "Text": "Image Generation (Nano Banana)  ·  Idle", "Weight": 0}),
+        styled_progress_elements(ui, "Image"),
+        ui.Label({"ID": "EffectsVideoStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        styled_progress_elements(ui, "EffectsVideo"),
+        ui.HGroup({"Weight": 0}, [
+            ui.Button({"ID": "EffectsGenerate", "Text": "Generate", "StyleSheet": ACCENT_BUTTON}),
+            ui.Button({"ID": "EffectsStop", "Text": "Stop", "Enabled": False}),
+            ui.Button({"ID": "EffectsClose", "Text": "Close"}),
+        ]),
+    ])
+
+
+def build_batch_page(ui, duration_kind):
+    return ui.VGroup({"ID": "BatchPage", "Spacing": 8}, [
+        ui.VGroup({"Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            _section_label(ui, "Media Pool bin"),
+            ui.HGroup({"Weight": 0}, [
+                ui.ComboBox({"ID": "BatchBin", "Weight": 0.75}),
+                ui.Button({"ID": "BatchRefresh", "Text": "Refresh", "Weight": 0.25}),
+            ]),
+            ui.Label({"ID": "BatchCount", "Text": "0 stills found", "Weight": 0}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Mode", "Weight": 0.3}),
+            ui.ComboBox({"ID": "BatchMode", "Weight": 0.7}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Camera Move", "Weight": 0.3}),
+            ui.ComboBox({"ID": "BatchMove", "Weight": 0.7}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Effect Preset", "Weight": 0.3}),
+            ui.ComboBox({"ID": "BatchEffect", "Weight": 0.7}),
+        ]),
+        ui.LineEdit({"ID": "BatchPrompt", "PlaceholderText": "Optional custom prompt", "Weight": 0}),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"ID": "BatchDurationLabel", "Text": duration_field_label(), "Weight": 0.35}),
+            _duration_widget_element(ui, duration_kind, widget_id="BatchDuration"),
+            ui.ComboBox({"ID": "BatchResolution", "Weight": 0.25}),
+        ]),
+        ui.HGroup({"Weight": 0}, [
+            ui.Label({"Text": "Output Bin", "Weight": 0.3}),
+            ui.LineEdit({"ID": "BatchOutputBin", "Text": "CineMotion", "Weight": 0.7}),
+        ]),
+        ui.Label({"ID": "BatchOverall", "Text": "0 / 0", "Weight": 0}),
+        ui.Label({"ID": "BatchStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        styled_progress_elements(ui, "Batch"),
+        ui.TextEdit({"ID": "BatchResults", "ReadOnly": True, "Weight": 1}),
+        ui.HGroup({"Weight": 0}, [
+            ui.Button({"ID": "BatchGenerate", "Text": "Generate Batch", "StyleSheet": ACCENT_BUTTON}),
+            ui.Button({"ID": "BatchCancel", "Text": "Cancel", "Enabled": False}),
+            ui.Button({"ID": "RetryFailed", "Text": "Retry Failed", "Enabled": False}),
+            ui.Button({"ID": "BatchClose", "Text": "Close"}),
+        ]),
+    ])
+
+
+def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None):
     if duration_kind is None:
         duration_kind = DURATION_KIND_SPIN if native_duration_spin_available(ui) else DURATION_KIND_COMBO
-    return [
-        ui.VGroup({"Spacing": 8}, [
-            ui.Label({"Text": "High Sierra Media  ·  Kling camera moves, transitions, and timelapse", "Weight": 0}),
+    tab_factory = getattr(ui, "TabBar", None)
+    stack_factory = getattr(ui, "Stack", None)
+    pages = [
+        build_camera_page(ui, duration_kind),
+        build_effects_page(ui, duration_kind),
+        build_batch_page(ui, duration_kind),
+    ]
+    children = [
+        ui.Label({
+            "Text": "CineMotion  ·  Resolve camera moves, AI effects, and batch stills",
+            "Weight": 0,
+            "StyleSheet": "color: #f0f0f0; font-size: 13px;",
+        }),
+    ]
+    if callable(tab_factory) and callable(stack_factory):
+        children.append(tab_factory({"ID": "Tabs", "Weight": 0}))
+        children.append(stack_factory({"ID": "Stack", "Weight": 1}, pages))
+    else:
+        children.extend(pages)
+    children.extend([
+        ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            _section_label(ui, "Advanced"),
             ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Feature", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Feature", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Camera move", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Move", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Transition", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Transition", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"ID": "TimelapseMotionRow", "Weight": 0}, [
-                ui.Label({"ID": "TimelapseMotionLabel", "Text": "Camera Motion", "Weight": 0.3}),
-                ui.ComboBox({"ID": "TimelapseMotion", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Season pair", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Season", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Frame source", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Source", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Still workflow", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Workflow", "Weight": 0.7}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"ID": "DurationLabel", "Text": duration_field_label(), "Weight": 0.4}),
-                _duration_widget_element(ui, duration_kind),
+                ui.Label({"Text": "Model", "Weight": 0.18}),
+                ui.ComboBox({"ID": "Model", "Weight": 0.34}),
+                ui.Label({"Text": "Mode", "Weight": 0.14}),
+                ui.ComboBox({"ID": "Mode", "Weight": 0.16}),
+                ui.Label({"Text": "Resolution", "Weight": 0.18}),
                 ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
-                ui.ComboBox({"ID": "Mode", "Weight": 0.2}),
             ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Kling model", "Weight": 0.3}),
-                ui.ComboBox({"ID": "Model", "Weight": 0.7}),
-            ]),
-            ui.CheckBox(append_checkbox_attrs()),
-            ui.Label({"ID": "ProgressStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
-            _progress_bar_element(ui, progress_kind),
-            ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1}),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "Grab", "Text": "Grab Frames"}),
-                ui.Button({"ID": "Generate", "Text": "Generate"}),
-                ui.Button({"ID": "Stop", "Text": "Stop", "Enabled": False}),
-                ui.Button({"ID": "Close", "Text": "Close"}),
-            ]),
-            ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
         ]),
+        ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 0.35}),
+        ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
+    ])
+    return [
+        ui.VGroup({"ID": "Root", "Spacing": 8, "StyleSheet": WINDOW_STYLESHEET}, children),
     ]
 
 
 def create_main_window(dispatcher, ui):
-    """Create the plugin window, falling back if Fusion rejects ProgressBar or SpinBox."""
+    """Create the plugin window, falling back if Fusion rejects SpinBox."""
     last_error = None
-    for progress_kind in progress_widget_candidates(ui):
-        for duration_kind in duration_widget_candidates(ui):
-            try:
-                window = dispatcher.AddWindow(
-                    {"ID": "CineMotionWin", "WindowTitle": "CineMotion for Resolve", "Geometry": [200, 120, 560, 800]},
-                    build_main_layout(ui, progress_kind, duration_kind),
-                )
-                window._cinemotion_duration_kind = duration_kind
-                return window, progress_kind
-            except Exception as error:
-                last_error = error
-                continue
+    for duration_kind in duration_widget_candidates(ui):
+        try:
+            window = dispatcher.AddWindow(
+                {
+                    "ID": "CineMotionWin",
+                    "WindowTitle": "CineMotion for Resolve",
+                    "Geometry": [140, 70, 760, 920],
+                    "StyleSheet": WINDOW_STYLESHEET,
+                },
+                build_main_layout(ui, PROGRESS_KIND_STYLED, duration_kind),
+            )
+            window._cinemotion_duration_kind = duration_kind
+            return window, PROGRESS_KIND_STYLED
+        except Exception as error:
+            last_error = error
+            continue
     if last_error is not None:
         raise last_error
     raise ResolveBridgeError("Could not create the CineMotion window")
@@ -802,6 +1033,41 @@ def show_startup_error(message, fusion=None, bmd=None, fu=None, app=None, resolv
     return True
 
 
+def _combo_text(widget, fallback=""):
+    if widget is None:
+        return fallback
+    text = getattr(widget, "CurrentText", None)
+    if text not in (None, ""):
+        return text
+    return fallback
+
+
+def _line_text(widget, fallback=""):
+    if widget is None:
+        return fallback
+    text = getattr(widget, "Text", None)
+    if text not in (None, ""):
+        return str(text)
+    return fallback
+
+
+def _fill_combo(widget, values, current=None):
+    if widget is None:
+        return
+    try:
+        widget.Clear()
+    except Exception:
+        pass
+    try:
+        widget.AddItems(list(values))
+        if current:
+            widget.CurrentText = current
+        elif values:
+            widget.CurrentText = values[0]
+    except Exception:
+        pass
+
+
 def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=None):
     resolve = _get_resolve(resolve, app=app, bmd=bmd)
     fusion = _get_fusion(fusion, fu=fu, app=app, bmd=bmd, resolve=resolve)
@@ -817,9 +1083,9 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     bridge = ResolveBridge(resolve)
     ui = fusion.UIManager
     dispatcher = _dispatcher(ui, bmd=bmd)
+    prefs = load_prefs()
 
     camera_ids = list(LISTED_CAMERA_MOVES)
-    transition_ids = list(TRANSITIONS.keys())
     season_ids = list(SEASON_PAIRS.keys())
 
     window, progress_kind = create_main_window(dispatcher, ui)
@@ -828,26 +1094,51 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     )
 
     items = window.GetItems()
-    items["Feature"].AddItems(["camera", "transition", "timelapse"])
-    items["Move"].AddItems(camera_ids)
-    items["Transition"].AddItems(transition_ids)
-    items["TimelapseMotion"].AddItems(list(TIMELAPSE_MOTION_LABELS))
-    items["TimelapseMotion"].CurrentText = DEFAULT_TIMELAPSE_MOTION_LABEL
-    items["Season"].AddItems(season_ids)
-    items["Source"].AddItems(["playhead", "in-out", "selected-clips", "media-pool"])
-    items["Workflow"].AddItems(["single-frame", "generated-end-frame", "two-frame"])
-    items["Resolution"].AddItems(["480p", "720p", "1080p", "4k"])
-    items["Mode"].AddItems(["pro", "standard"])
-    items["Model"].AddItems(["kling-4.0", "kling-4.5-preview", "kling-4.0-flash", "kling-3.0", "kling-v3", "kling-2.6"])
-    items["Model"].CurrentText = DEFAULT_DURATION_MODEL
-    configure_duration_widget(items, items["Model"].CurrentText or DEFAULT_DURATION_MODEL, duration_kind)
-    items["Append"].Checked = APPEND_TO_TIMELINE_DEFAULT
+    tabs = _item(items, "Tabs")
+    if tabs is not None:
+        add_tab = getattr(tabs, "AddTab", None)
+        if callable(add_tab):
+            for label in TAB_LABELS:
+                try:
+                    add_tab(label)
+                except Exception:
+                    pass
+        else:
+            _fill_combo(tabs, TAB_LABELS)
+
+    _fill_combo(_item(items, "Move"), camera_ids, "dolly-forward")
+    _fill_combo(_item(items, "BatchMove"), camera_ids, "dolly-forward")
+    _fill_combo(_item(items, "EffectPreset"), list(EFFECT_PRESET_LABELS), DEFAULT_EFFECT_PRESET_LABEL)
+    _fill_combo(_item(items, "BatchEffect"), list(EFFECT_PRESET_LABELS), DEFAULT_EFFECT_PRESET_LABEL)
+    _fill_combo(_item(items, "TimelapseMotion"), list(TIMELAPSE_MOTION_LABELS), DEFAULT_TIMELAPSE_MOTION_LABEL)
+    _fill_combo(_item(items, "Season"), season_ids, "summer-autumn")
+    _fill_combo(_item(items, "BatchMode"), ["Camera Motion", "AI Effect"], "Camera Motion")
+    for combo_id in ("Resolution", "BatchResolution"):
+        _fill_combo(_item(items, combo_id), ["480p", "720p", "1080p", "4k"], prefs.get("resolution") or "1080p")
+    _fill_combo(_item(items, "Mode"), ["pro", "standard"], prefs.get("mode") or "pro")
+    _fill_combo(
+        _item(items, "Model"),
+        ["kling-4.0", "kling-4.5-preview", "kling-4.0-flash", "kling-3.0", "kling-v3", "kling-2.6"],
+        prefs.get("model") or DEFAULT_DURATION_MODEL,
+    )
+    model = _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL)
+    configure_duration_widget(items, model, duration_kind, "Duration", "DurationLabel")
+    configure_duration_widget(items, model, duration_kind, "EffectsDuration", "EffectsDurationLabel")
+    configure_duration_widget(items, model, duration_kind, "BatchDuration", "BatchDurationLabel")
+    if _item(items, "Append") is not None:
+        items["Append"].Checked = bool(prefs.get("append", APPEND_TO_TIMELINE_DEFAULT))
+    if _item(items, "PreviewCheck") is not None:
+        items["PreviewCheck"].Checked = bool(prefs.get("preview", PREVIEW_DEFAULT))
+    if _item(items, "BatchOutputBin") is not None:
+        items["BatchOutputBin"].Text = prefs.get("output_bin") or "CineMotion"
     set_generation_controls(items, running=False)
 
     state = {
         "before": None,
         "after": None,
+        "source": None,
         "running": False,
+        "previewing": False,
         "stop": threading.Event(),
         "events": queue.Queue(),
         "worker": None,
@@ -855,24 +1146,55 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "progress_kind": progress_kind,
         "duration_kind": duration_kind,
         "progress": 0,
+        "image_progress": 0,
+        "video_progress": 0,
         "stage": "Idle",
         "started_at": None,
         "last_task": None,
         "client": None,
+        "tab": int(prefs.get("tab") or 0),
+        "in_override": None,
+        "out_override": None,
+        "different_out": None,
+        "preview_job": None,
+        "preview_end": None,
+        "batch_results": [],
+        "batch_failed": [],
+        "bins": [],
     }
-    reset_progress(items, progress_kind, stage="Idle")
 
-    def sync_timelapse_motion_controls():
-        feature = items["Feature"].CurrentText
-        transition = items["Transition"].CurrentText
-        enabled = (not state["running"]) and feature == "transition" and transition == "day-to-night"
-        set_widget_enabled(_item(items, "TimelapseMotion"), enabled)
-        set_widget_enabled(_item(items, "TimelapseMotionLabel"), enabled)
+    def persist():
+        try:
+            save_prefs({
+                "model": _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL),
+                "mode": _combo_text(_item(items, "Mode"), "pro"),
+                "resolution": _combo_text(_item(items, "Resolution"), "1080p"),
+                "duration": read_duration_widget(_item(items, "Duration"), model),
+                "preview": bool(getattr(_item(items, "PreviewCheck"), "Checked", False)),
+                "append": bool(getattr(_item(items, "Append"), "Checked", True)),
+                "output_bin": _line_text(_item(items, "BatchOutputBin"), "CineMotion"),
+                "tab": state["tab"],
+            })
+        except Exception:
+            pass
 
-    sync_timelapse_motion_controls()
+    def set_tab(index):
+        state["tab"] = int(index)
+        stack = _item(items, "Stack")
+        if stack is not None:
+            try:
+                stack.CurrentIndex = state["tab"]
+            except Exception:
+                try:
+                    stack["CurrentIndex"] = state["tab"]
+                except Exception:
+                    pass
+        persist()
+
+    set_tab(state["tab"])
 
     def log(message):
-        append_log_line(items["Log"], message)
+        append_log_line(_item(items, "Log"), message)
 
     def elapsed_seconds():
         started = state.get("started_at")
@@ -880,7 +1202,24 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             return 0
         return max(0, int(time.time() - started))
 
-    def refresh_progress(task=None, stage=None, percent=None):
+    def refresh_image_progress(stage=None, percent=None):
+        if stage:
+            state["image_stage"] = stage
+        stage = stage or state.get("image_stage") or "Idle"
+        if percent is None:
+            percent = image_progress_for_stage(stage)
+        percent = clamp_progress(percent)
+        state["image_progress"] = percent
+        apply_styled_progress(
+            items,
+            "Image",
+            percent,
+            f"Image Generation (Nano Banana)  ·  {progress_status_label(stage, elapsed_seconds(), percent)}",
+        )
+
+    def refresh_video_progress(task=None, stage=None, percent=None, prefix=None):
+        prefix = prefix or ("EffectsVideo" if state["tab"] == TAB_EFFECTS else "Video")
+        status_id = "EffectsVideoStatus" if prefix == "EffectsVideo" else ("BatchStatus" if prefix == "Batch" else "VideoStatus")
         if task is not None:
             state["last_task"] = task
         if stage:
@@ -889,47 +1228,88 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             percent = estimate_display_progress(
                 state.get("last_task"),
                 state.get("started_at"),
-                last_percent=state.get("progress") or 0,
+                last_percent=state.get("video_progress") or 0,
             )
         else:
             percent = clamp_progress(percent)
             if percent < 100:
-                percent = max(state.get("progress") or 0, percent)
-        state["progress"] = percent
-        apply_progress(
-            items,
-            state["progress_kind"],
-            percent,
-            progress_status_label(state.get("stage"), elapsed_seconds(), percent),
-        )
+                percent = max(state.get("video_progress") or 0, percent)
+        state["video_progress"] = percent
+        status_text = progress_status_label(state.get("stage"), elapsed_seconds(), percent)
+        apply_styled_progress(items, prefix, percent, None)
+        set_widget_text(_item(items, status_id), status_text)
         return percent
 
-    def snapshot_generate_request():
-        feature = items["Feature"].CurrentText
-        workflow = items["Workflow"].CurrentText
-        source = items["Source"].CurrentText
-        end_path = state["after"] if workflow == "two-frame" or source in {"in-out", "selected-clips"} else None
-        move = items["Move"].CurrentText
-        transition = items["Transition"].CurrentText
-        return {
-            "start_path": state["before"],
-            "end_path": end_path,
-            "feature": feature,
-            "duration": read_duration_widget(items["Duration"], items["Model"].CurrentText),
-            "resolution": items["Resolution"].CurrentText,
-            "mode": items["Mode"].CurrentText,
-            "model": items["Model"].CurrentText,
-            "movement": move,
-            "transition": transition,
-            "season_pair": items["Season"].CurrentText,
-            "workflow": workflow,
-            "timelapse_motion": normalize_timelapse_motion(
-                items["TimelapseMotion"].CurrentText or DEFAULT_TIMELAPSE_MOTION_LABEL
-            ) or "dolly-forward",
-            "append": bool(items["Append"].Checked),
-            "source_path": state["before"],
-            "clip_label": move or transition,
-        }
+    def sync_effect_controls():
+        source = state.get("source")
+        preset = _combo_text(_item(items, "EffectPreset"), DEFAULT_EFFECT_PRESET_LABEL)
+        running = state["running"] or state["previewing"]
+        motion_on = (not running) and camera_motion_enabled(source, preset)
+        season_on = (not running) and season_enabled(preset)
+        set_widget_enabled(_item(items, "TimelapseMotion"), motion_on)
+        set_widget_enabled(_item(items, "TimelapseMotionLabel"), motion_on)
+        set_widget_enabled(_item(items, "Season"), season_on)
+        set_widget_enabled(_item(items, "SeasonLabel"), season_on)
+        still = source_is_still(source)
+        set_widget_enabled(_item(items, "DifferentOut"), (not running) and still)
+        set_widget_enabled(_item(items, "SetIn"), (not running) and source and not still)
+        set_widget_enabled(_item(items, "SetOut"), (not running) and source and not still)
+        preview_ready = bool(state.get("previewing"))
+        set_widget_enabled(_item(items, "ApprovePreview"), preview_ready)
+        set_widget_enabled(_item(items, "RegeneratePreview"), preview_ready)
+        set_widget_enabled(_item(items, "CancelPreview"), preview_ready)
+
+    def update_thumbs():
+        set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
+        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after") or state.get("different_out")) or "Out")
+        set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
+        set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
+
+    def refresh_source(_event=None):
+        if state["running"]:
+            return
+        try:
+            source = bridge.detect_source()
+            state["source"] = source
+            state["in_override"] = None
+            state["out_override"] = None
+            folder = os.path.join(bridge.output_dir(), "frames")
+            frames = bridge.grab_source_frames(
+                folder,
+                source,
+                in_override=state.get("in_override"),
+                out_override=state.get("out_override"),
+            )
+            state["before"] = frames.get("before")
+            state["after"] = frames.get("after")
+            summary = bridge.source_summary(source)
+            set_widget_text(_item(items, "SourceSummary"), summary)
+            set_widget_text(_item(items, "EffectsSourceSummary"), summary)
+            update_thumbs()
+            log(f"Source: {summary}")
+        except Exception as error:
+            log(f"Refresh failed: {error}")
+        sync_effect_controls()
+
+    def refresh_bins(_event=None):
+        try:
+            bins = bridge.list_bins()
+            state["bins"] = bins
+            labels = [item["path"] for item in bins]
+            _fill_combo(_item(items, "BatchBin"), labels, labels[0] if labels else "")
+            update_batch_count()
+        except Exception as error:
+            log(f"Bin refresh failed: {error}")
+
+    def current_batch_folder():
+        path = _combo_text(_item(items, "BatchBin"), "")
+        return bridge.folder_by_path(path)
+
+    def update_batch_count():
+        folder = current_batch_folder()
+        stills = collect_batch_stills(bridge, folder) if folder is not None else []
+        set_widget_text(_item(items, "BatchCount"), f"{len(stills)} stills found")
+        return stills
 
     def finish_run(stage="Idle", percent=0):
         state["running"] = False
@@ -940,21 +1320,19 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             except Exception:
                 pass
         state["stage"] = stage
-        state["progress"] = clamp_progress(percent)
         if percent >= 100:
-            apply_progress(
-                items,
-                state["progress_kind"],
-                100,
-                progress_status_label(stage, elapsed_seconds(), 100),
-            )
+            refresh_video_progress(stage=stage, percent=100)
+            refresh_image_progress(stage="Done", percent=100)
         else:
-            reset_progress(items, state["progress_kind"], stage=stage)
-            state["progress"] = 0
+            refresh_video_progress(stage=stage, percent=0)
+            refresh_image_progress(stage="Idle", percent=0)
+            state["video_progress"] = 0
+            state["image_progress"] = 0
         state["started_at"] = None
         state["last_task"] = None
         set_generation_controls(items, running=False)
-        sync_timelapse_motion_controls()
+        sync_effect_controls()
+        persist()
 
     def drain_events():
         finished = False
@@ -969,7 +1347,35 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             elif kind == "progress":
                 task = payload or {}
                 status = str(task.get("stageLabel") or task.get("status") or "processing")
-                refresh_progress(task=task, stage=status)
+                if state["tab"] == TAB_EFFECTS:
+                    image_stage = image_stage_for_status(task, moving=bool(state.get("moving")))
+                    refresh_image_progress(stage=image_stage)
+                    if task.get("status") not in {None, "awaiting_preview"} and (
+                        task.get("videoUrl") or str(task.get("stage") or "") in {"4", "rendering"} or "render" in status.lower()
+                    ):
+                        refresh_video_progress(task=task, stage=video_stage_for_status(task), prefix="EffectsVideo")
+                elif state["tab"] == TAB_BATCH:
+                    refresh_video_progress(task=task, stage=status, prefix="Batch")
+                else:
+                    refresh_video_progress(task=task, stage=video_stage_for_status(task), prefix="Video")
+            elif kind == "preview":
+                state["previewing"] = True
+                state["running"] = False
+                state["preview_end"] = payload.get("end")
+                state["before"] = payload.get("start") or state.get("before")
+                state["preview_job"] = payload.get("jobId")
+                update_thumbs()
+                refresh_image_progress(stage="Ready for review", percent=100)
+                set_generation_controls(items, running=False)
+                sync_effect_controls()
+                log("AI end frame ready for review")
+            elif kind == "batch":
+                set_widget_text(_item(items, "BatchOverall"), payload.get("label") or "0 / 0")
+                if payload.get("results") is not None:
+                    set_widget_text(_item(items, "BatchResults"), summarize_results(payload.get("results")))
+                    state["batch_results"] = payload.get("results")
+                    state["batch_failed"] = failed_items(payload.get("results"))
+                    set_widget_enabled(_item(items, "RetryFailed"), bool(state["batch_failed"]))
             elif kind == "done":
                 log(payload)
                 finished = True
@@ -986,6 +1392,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 finished = True
                 outcome = "error"
         if finished:
+            state["previewing"] = False
             if outcome == "done":
                 finish_run(stage="Complete", percent=100)
             elif outcome == "stopped":
@@ -993,7 +1400,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             else:
                 finish_run(stage="Failed", percent=0)
         elif state["running"]:
-            refresh_progress()
+            refresh_video_progress()
         return finished
 
     def schedule_pump():
@@ -1019,65 +1426,85 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 state["timer"] = None
         schedule_pump()
 
-    def grab(_event=None):
-        if state["running"]:
-            return
-        try:
-            folder = os.path.join(bridge.output_dir(), "frames")
-            source = items["Source"].CurrentText
-            if source == "media-pool":
-                paths = bridge.selected_media_paths()
-                if not paths:
-                    raise ResolveBridgeError("Select a still or image in the Media Pool")
-                state["before"] = paths[0]
-                state["after"] = paths[1] if len(paths) > 1 else None
-            elif source == "playhead":
-                frames = bridge.grab_before_after(folder, mode="playhead")
-                state["before"] = frames["before"]
-                state["after"] = None
-            else:
-                frames = bridge.grab_before_after(folder, mode=source)
-                state["before"] = frames["before"]
-                state["after"] = frames["after"]
-            log(f"Before: {state['before']}")
-            if state["after"]:
-                log(f"After: {state['after']}")
-        except Exception as error:
-            log(f"Grab failed: {error}")
+    def current_settings(tab=None):
+        tab = state["tab"] if tab is None else tab
+        model_name = _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL)
+        if tab == TAB_BATCH:
+            duration = read_duration_widget(_item(items, "BatchDuration"), model_name)
+            resolution = _combo_text(_item(items, "BatchResolution"), "1080p")
+        elif tab == TAB_EFFECTS:
+            duration = read_duration_widget(_item(items, "EffectsDuration"), model_name)
+            resolution = _combo_text(_item(items, "Resolution"), "1080p")
+        else:
+            duration = read_duration_widget(_item(items, "Duration"), model_name)
+            resolution = _combo_text(_item(items, "Resolution"), "1080p")
+        return {
+            "duration": duration,
+            "resolution": resolution,
+            "mode": _combo_text(_item(items, "Mode"), "pro"),
+            "model": model_name,
+            "append": bool(getattr(_item(items, "Append"), "Checked", True)),
+        }
 
-    def generate(_event=None):
-        if state["running"]:
-            return
-        try:
-            if not state["before"]:
-                grab()
-            if not state["before"]:
-                raise ResolveBridgeError("Grab a source frame first")
-            request = snapshot_generate_request()
-        except Exception as error:
-            log(f"Generate failed: {error}")
-            log(traceback.format_exc())
-            return
+    def import_result(client, result, feature, label, source_path, append, bin_name="CineMotion"):
+        video_url = result.get("videoUrl")
+        if not video_url:
+            raise RuntimeError(result.get("error") or "No video URL returned")
+        dest = allocate_clip_path(
+            bridge.output_dir(),
+            feature,
+            label,
+            source_path=source_path,
+        )
+        state["events"].put(("progress", {"status": "downloading", "progress": 96, "stageLabel": "Downloading"}))
+        dest = client.download_video(
+            video_url,
+            dest,
+            should_stop=state["stop"].is_set,
+            log=lambda message: state["events"].put(("log", message)),
+        )
+        raise_if_stopped(state["stop"].is_set)
+        state["events"].put(("log", f"Downloaded {dest}"))
+        state["events"].put(("progress", {"status": "processing", "progress": 98, "stageLabel": "Remuxing & Importing to Resolve"}))
+        bridge.import_clip(dest, append=append, bin_name=bin_name)
+        return dest
 
+    def start_worker(worker):
         state["running"] = True
+        state["previewing"] = False
         state["stop"].clear()
         state["started_at"] = time.time()
         state["progress"] = 0
+        state["video_progress"] = 0
+        state["image_progress"] = 0
         state["last_task"] = None
         state["stage"] = "Submitting"
-        reset_progress(items, progress_kind, stage="Submitting")
-        refresh_progress(stage="Submitting", percent=4)
         set_generation_controls(items, running=True)
-        sync_timelapse_motion_controls()
-        log("Submitting generation...")
+        sync_effect_controls()
+        worker_thread = threading.Thread(target=worker, name="CineMotionGenerate", daemon=True)
+        state["worker"] = worker_thread
+        worker_thread.start()
+        start_progress_pump()
 
-        logged_provider = {"value": None}
+    def generate_camera(_event=None):
+        if state["running"] or state["previewing"]:
+            return
+        try:
+            if not state.get("before"):
+                refresh_source()
+            if not state.get("before"):
+                raise ResolveBridgeError("Refresh a source frame first")
+            settings = current_settings(TAB_CAMERA)
+            request = {
+                "start_path": state["before"],
+                "movement": _combo_text(_item(items, "Move"), "dolly-forward"),
+                **settings,
+            }
+        except Exception as error:
+            log(f"Generate failed: {error}")
+            return
 
         def progress(task):
-            provider = (task or {}).get("endFrameProvider")
-            if provider and logged_provider["value"] != provider:
-                logged_provider["value"] = provider
-                state["events"].put(("log", f"End frame generated with {provider}"))
             state["events"].put(("progress", task))
 
         def worker():
@@ -1086,42 +1513,19 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 state["client"] = client
                 result = client.generate(
                     start_path=request["start_path"],
-                    end_path=request["end_path"],
-                    feature=request["feature"],
+                    feature="camera",
                     duration=request["duration"],
                     resolution=request["resolution"],
                     mode=request["mode"],
                     model=request["model"],
                     movement=request["movement"],
-                    transition=request["transition"],
-                    season_pair=request["season_pair"],
-                    workflow=request["workflow"],
-                    timelapse_motion=request["timelapse_motion"] if request["feature"] == "transition" else None,
+                    workflow="single-frame",
                     on_progress=progress,
                     should_stop=state["stop"].is_set,
                 )
-                raise_if_stopped(state["stop"].is_set)
-                video_url = result.get("videoUrl")
-                if result.get("endFrameProvider") and logged_provider["value"] != result.get("endFrameProvider"):
-                    state["events"].put(("log", f"End frame generated with {result.get('endFrameProvider')}"))
-                if not video_url:
-                    raise RuntimeError(result.get("error") or "No video URL returned")
-                dest = allocate_clip_path(
-                    bridge.output_dir(),
-                    request["feature"],
-                    request["clip_label"],
-                    source_path=request.get("source_path"),
+                dest = import_result(
+                    client, result, "camera", request["movement"], request["start_path"], request["append"]
                 )
-                state["events"].put(("progress", {"status": "downloading", "progress": 96}))
-                dest = client.download_video(
-                    video_url,
-                    dest,
-                    should_stop=state["stop"].is_set,
-                    log=lambda message: state["events"].put(("log", message)),
-                )
-                raise_if_stopped(state["stop"].is_set)
-                state["events"].put(("log", f"Downloaded {dest}"))
-                bridge.import_clip(dest, append=request["append"])
                 state["events"].put(("progress", {"status": "completed", "progress": 100}))
                 state["events"].put(("done", f"Imported {dest} into the CineMotion bin"))
             except GenerationCancelled:
@@ -1132,13 +1536,332 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 else:
                     state["events"].put(("error", (error, traceback.format_exc())))
 
-        worker_thread = threading.Thread(target=worker, name="CineMotionGenerate", daemon=True)
-        state["worker"] = worker_thread
-        worker_thread.start()
-        start_progress_pump()
+        log("Submitting generation...")
+        start_worker(worker)
+
+    def generate_effects(_event=None):
+        if state["running"] or state["previewing"]:
+            return
+        try:
+            if not state.get("before"):
+                refresh_source()
+            if not state.get("before"):
+                raise ResolveBridgeError("Refresh a source frame first")
+            preset_label = _combo_text(_item(items, "EffectPreset"), DEFAULT_EFFECT_PRESET_LABEL)
+            custom = _line_text(_item(items, "CustomPrompt"), "")
+            motion = _combo_text(_item(items, "TimelapseMotion"), DEFAULT_TIMELAPSE_MOTION_LABEL)
+            preview = bool(getattr(_item(items, "PreviewCheck"), "Checked", False))
+            plan = plan_generation(
+                TAB_EFFECTS,
+                state.get("source"),
+                preset_label,
+                motion,
+                custom_prompt=custom,
+                preview=preview,
+                different_out=state.get("different_out"),
+            )
+            settings = current_settings(TAB_EFFECTS)
+            request = {
+                "start_path": state["before"],
+                "end_path": state.get("different_out") or (state.get("after") if plan["use_clip_motion"] else None),
+                "preset": plan["transition"],
+                "season_pair": _combo_text(_item(items, "Season"), "summer-autumn"),
+                "custom_prompt": plan["custom_prompt"],
+                "plan": plan,
+                **settings,
+            }
+        except Exception as error:
+            log(f"Generate failed: {error}")
+            return
+
+        state["moving"] = request["plan"]["moving_twilight"]
+
+        def progress(task):
+            provider = (task or {}).get("endFrameProvider")
+            if provider:
+                state["events"].put(("log", f"End frame generated with {provider}"))
+            state["events"].put(("progress", task))
+
+        def worker():
+            try:
+                client = CineMotionClient()
+                state["client"] = client
+                plan = request["plan"]
+                start_path = request["start_path"]
+                end_path = request["end_path"]
+                folder = os.path.join(bridge.output_dir(), "frames")
+
+                if plan["moving_twilight"]:
+                    state["events"].put(("progress", {"status": "processing", "stage": 1, "stageLabel": "Generating daytime camera move", "progress": 8}))
+                    result = client.generate(
+                        start_path=start_path,
+                        feature="transition",
+                        duration=request["duration"],
+                        resolution=request["resolution"],
+                        mode=request["mode"],
+                        model=request["model"],
+                        movement="day-to-night",
+                        transition="day-to-night",
+                        season_pair=request["season_pair"],
+                        workflow="generated-end-frame",
+                        custom_prompt=request["custom_prompt"],
+                        timelapse_motion=plan["timelapse_motion"],
+                        pause_for_preview=plan["preview"],
+                        on_progress=progress,
+                        should_stop=state["stop"].is_set,
+                    )
+                    if result.get("status") == "awaiting_preview":
+                        start_dest = unique_frame_path(folder, "preview", "start")
+                        end_dest = unique_frame_path(folder, "preview", "end")
+                        frames = client.download_preview_frames(result, start_dest, end_dest)
+                        state["events"].put(("preview", {"start": frames["start"], "end": frames["end"], "jobId": result.get("jobId")}))
+                        return
+                else:
+                    source_for_edit = end_path or start_path
+                    if plan["needs_end_frame"] and not end_path:
+                        state["events"].put(("progress", {"status": "editing-end-frame", "stageLabel": "Generating AI end frame", "progress": 40}))
+                        dest = unique_frame_path(folder, request["preset"], "ai-end").replace(".png", ".jpg")
+                        generated = client.generate_end_frame(
+                            source_for_edit if plan["use_clip_motion"] else start_path,
+                            dest,
+                            transition=request["preset"],
+                            season_pair=request["season_pair"],
+                            custom_prompt=request["custom_prompt"],
+                            should_stop=state["stop"].is_set,
+                        )
+                        end_path = generated["path"]
+                        if generated.get("provider"):
+                            state["events"].put(("log", f"End frame generated with {generated.get('provider')}"))
+                        if plan["preview"]:
+                            state["events"].put(("preview", {"start": start_path, "end": end_path, "jobId": None}))
+                            state["pending_effects"] = {**request, "end_path": end_path}
+                            return
+                    result = client.generate(
+                        start_path=start_path,
+                        end_path=end_path,
+                        feature="transition",
+                        duration=request["duration"],
+                        resolution=request["resolution"],
+                        mode=request["mode"],
+                        model=request["model"],
+                        movement=request["preset"],
+                        transition=request["preset"],
+                        season_pair=request["season_pair"],
+                        workflow="two-frame" if end_path else "generated-end-frame",
+                        custom_prompt=request["custom_prompt"],
+                        timelapse_motion="none",
+                        on_progress=progress,
+                        should_stop=state["stop"].is_set,
+                    )
+                dest = import_result(
+                    client, result, "transition", request["preset"], start_path, request["append"]
+                )
+                state["events"].put(("progress", {"status": "completed", "progress": 100}))
+                state["events"].put(("done", f"Imported {dest} into the CineMotion bin"))
+            except GenerationCancelled:
+                state["events"].put(("stopped", None))
+            except Exception as error:
+                if state["stop"].is_set():
+                    state["events"].put(("stopped", None))
+                else:
+                    state["events"].put(("error", (error, traceback.format_exc())))
+
+        log("Submitting generation...")
+        refresh_image_progress(stage="Grabbing frames", percent=12)
+        start_worker(worker)
+
+    def approve_preview(_event=None):
+        if not state.get("previewing"):
+            return
+        pending = state.get("pending_effects") or {}
+        job_id = state.get("preview_job")
+        end_path = state.get("preview_end")
+        start_path = state.get("before")
+        settings = current_settings(TAB_EFFECTS)
+
+        def progress(task):
+            state["events"].put(("progress", task))
+
+        def worker():
+            try:
+                client = state.get("client") or CineMotionClient()
+                state["client"] = client
+                if job_id:
+                    result = client.continue_moving_twilight(
+                        job_id, on_progress=progress, should_stop=state["stop"].is_set
+                    )
+                    label = "day-to-night"
+                else:
+                    result = client.generate(
+                        start_path=start_path,
+                        end_path=end_path,
+                        feature="transition",
+                        duration=pending.get("duration") or settings["duration"],
+                        resolution=pending.get("resolution") or settings["resolution"],
+                        mode=pending.get("mode") or settings["mode"],
+                        model=pending.get("model") or settings["model"],
+                        movement=pending.get("preset") or "day-to-night",
+                        transition=pending.get("preset") or "day-to-night",
+                        season_pair=pending.get("season_pair") or "summer-autumn",
+                        workflow="two-frame",
+                        custom_prompt=pending.get("custom_prompt") or "",
+                        on_progress=progress,
+                        should_stop=state["stop"].is_set,
+                    )
+                    label = pending.get("preset") or "day-to-night"
+                dest = import_result(client, result, "transition", label, start_path, settings["append"])
+                state["events"].put(("done", f"Imported {dest} into the CineMotion bin"))
+            except GenerationCancelled:
+                state["events"].put(("stopped", None))
+            except Exception as error:
+                if state["stop"].is_set():
+                    state["events"].put(("stopped", None))
+                else:
+                    state["events"].put(("error", (error, traceback.format_exc())))
+
+        log("Sending approved end frame to Kling...")
+        start_worker(worker)
+
+    def regenerate_preview(_event=None):
+        if not state.get("previewing"):
+            return
+        custom = _line_text(_item(items, "CustomPrompt"), "")
+        job_id = state.get("preview_job")
+        pending = state.get("pending_effects") or {}
+
+        def worker():
+            try:
+                client = state.get("client") or CineMotionClient()
+                state["client"] = client
+                folder = os.path.join(bridge.output_dir(), "frames")
+                if job_id:
+                    status = client.regenerate_moving_twilight_end_frame(job_id, custom)
+                    start_dest = unique_frame_path(folder, "preview", "start")
+                    end_dest = unique_frame_path(folder, "preview", "end")
+                    frames = client.download_preview_frames(status, start_dest, end_dest)
+                    state["events"].put(("preview", {"start": frames["start"], "end": frames["end"], "jobId": job_id}))
+                else:
+                    dest = unique_frame_path(folder, pending.get("preset") or "effect", "ai-end").replace(".png", ".jpg")
+                    generated = client.generate_end_frame(
+                        pending.get("start_path") or state.get("before"),
+                        dest,
+                        transition=pending.get("preset") or "day-to-night",
+                        season_pair=pending.get("season_pair") or "summer-autumn",
+                        custom_prompt=custom,
+                    )
+                    state["pending_effects"] = {**pending, "end_path": generated["path"], "custom_prompt": custom}
+                    state["events"].put(("preview", {"start": state.get("before"), "end": generated["path"], "jobId": None}))
+            except Exception as error:
+                state["events"].put(("error", (error, traceback.format_exc())))
+
+        start_worker(worker)
+
+    def cancel_preview(_event=None):
+        client = state.get("client")
+        if client is not None and state.get("preview_job"):
+            try:
+                client.last_job_id = state.get("preview_job")
+                client.cancel_active_job()
+            except Exception:
+                pass
+        state["previewing"] = False
+        state["preview_job"] = None
+        finish_run(stage="Cancelled", percent=0)
+        log("Preview cancelled")
+
+    def generate_batch(retry=False):
+        if state["running"]:
+            return
+        stills = state.get("batch_failed") if retry else update_batch_count()
+        if retry:
+            stills = [{"name": item.get("name"), "path": item.get("path"), "clip": item.get("clip")} for item in stills]
+        if not stills:
+            log("No stills found in the selected bin")
+            return
+        settings = current_settings(TAB_BATCH)
+        mode = _combo_text(_item(items, "BatchMode"), "Camera Motion")
+        movement = _combo_text(_item(items, "BatchMove"), "dolly-forward")
+        preset = normalize_effect_preset(_combo_text(_item(items, "BatchEffect"), DEFAULT_EFFECT_PRESET_LABEL))
+        custom = _line_text(_item(items, "BatchPrompt"), "")
+        output_bin = _line_text(_item(items, "BatchOutputBin"), "CineMotion")
+
+        def worker():
+            results = []
+            try:
+                client = CineMotionClient()
+                state["client"] = client
+
+                def process_one(item, index, total):
+                    raise_if_stopped(state["stop"].is_set)
+                    state["events"].put(("batch", {"label": batch_progress_label(index - 1, total)}))
+                    start_path = item["path"]
+                    if mode == "AI Effect":
+                        end_path = None
+                        if preset != "custom" or custom:
+                            folder = os.path.join(bridge.output_dir(), "frames")
+                            dest = unique_frame_path(folder, item.get("name") or "still", "ai-end").replace(".png", ".jpg")
+                            generated = client.generate_end_frame(
+                                start_path, dest, transition=preset, custom_prompt=custom, should_stop=state["stop"].is_set
+                            )
+                            end_path = generated["path"]
+                        result = client.generate(
+                            start_path=start_path,
+                            end_path=end_path,
+                            feature="transition",
+                            duration=settings["duration"],
+                            resolution=settings["resolution"],
+                            mode=settings["mode"],
+                            model=settings["model"],
+                            movement=preset,
+                            transition=preset,
+                            workflow="two-frame" if end_path else "generated-end-frame",
+                            custom_prompt=custom,
+                            timelapse_motion="none" if preset == "day-to-night" else None,
+                            on_progress=lambda task: state["events"].put(("progress", task)),
+                            should_stop=state["stop"].is_set,
+                        )
+                        label = preset
+                        feature = "transition"
+                    else:
+                        result = client.generate(
+                            start_path=start_path,
+                            feature="camera",
+                            duration=settings["duration"],
+                            resolution=settings["resolution"],
+                            mode=settings["mode"],
+                            model=settings["model"],
+                            movement=movement,
+                            on_progress=lambda task: state["events"].put(("progress", task)),
+                            should_stop=state["stop"].is_set,
+                        )
+                        label = movement
+                        feature = "camera"
+                    return import_result(
+                        client, result, feature, label, start_path, append=False, bin_name=output_bin
+                    )
+
+                results = run_batch(
+                    stills,
+                    process_one,
+                    should_stop=state["stop"].is_set,
+                    on_progress=lambda payload: state["events"].put(("batch", payload)),
+                )
+                state["events"].put(("batch", {"label": batch_progress_label(len(results), len(stills)), "results": results}))
+                state["events"].put(("done", summarize_results(results)))
+            except GenerationCancelled:
+                state["events"].put(("batch", {"results": results}))
+                state["events"].put(("stopped", None))
+            except Exception as error:
+                if state["stop"].is_set():
+                    state["events"].put(("stopped", None))
+                else:
+                    state["events"].put(("error", (error, traceback.format_exc())))
+
+        log("Starting batch...")
+        start_worker(worker)
 
     def stop(_event=None):
-        if not state["running"]:
+        if not state["running"] and not state["previewing"]:
             return
         state["stop"].set()
         client = state.get("client")
@@ -1162,8 +1885,72 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def close(_event=None):
         if state["running"]:
             state["stop"].set()
+        persist()
         finish_run()
         dispatcher.ExitLoop()
+
+    def on_tab_changed(_event=None):
+        tabs_widget = _item(items, "Tabs")
+        index = getattr(tabs_widget, "CurrentIndex", None)
+        # Resolve 21.2 can return an offset CurrentIndex; prefer event index when present.
+        if isinstance(_event, dict) and _event.get("Index") is not None:
+            index = _event.get("Index")
+        if index is None:
+            index = state["tab"]
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = state["tab"]
+        if index not in (0, 1, 2):
+            index = state["tab"]
+        set_tab(index)
+        sync_effect_controls()
+
+    def on_model_changed(_event=None):
+        if state["running"]:
+            return
+        model_name = _combo_text(_item(items, "Model"), DEFAULT_DURATION_MODEL)
+        configure_duration_widget(items, model_name, state["duration_kind"], "Duration", "DurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "EffectsDuration", "EffectsDurationLabel")
+        configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
+        persist()
+
+    def set_in(_event=None):
+        try:
+            source = bridge.set_mark_from_playhead(state.get("source"), "in")
+            state["source"] = source
+            state["in_override"] = source.get("in_frame")
+            folder = os.path.join(bridge.output_dir(), "frames")
+            frames = bridge.grab_source_frames(folder, source, in_override=state["in_override"], out_override=state.get("out_override"))
+            state["before"] = frames.get("before")
+            state["after"] = frames.get("after") or state.get("after")
+            update_thumbs()
+            log("Set In at playhead")
+        except Exception as error:
+            log(f"Set In failed: {error}")
+
+    def set_out(_event=None):
+        try:
+            source = bridge.set_mark_from_playhead(state.get("source"), "out")
+            state["source"] = source
+            state["out_override"] = source.get("out_frame")
+            folder = os.path.join(bridge.output_dir(), "frames")
+            frames = bridge.grab_source_frames(folder, source, in_override=state.get("in_override"), out_override=state["out_override"])
+            state["before"] = frames.get("before") or state.get("before")
+            state["after"] = frames.get("after")
+            update_thumbs()
+            log("Set Out at playhead")
+        except Exception as error:
+            log(f"Set Out failed: {error}")
+
+    def different_out(_event=None):
+        paths = bridge.selected_media_paths()
+        if not paths:
+            log("Select a still in the Media Pool to use as the Out photo")
+            return
+        state["different_out"] = paths[-1]
+        update_thumbs()
+        log(f"Using different Out photo: {state['different_out']}")
 
     try:
         dispatcher.On.Timeout = on_timeout
@@ -1173,31 +1960,44 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         except Exception:
             pass
 
-    def on_feature_or_transition(_event=None):
-        if not state["running"]:
-            sync_timelapse_motion_controls()
-
-    def on_model_changed(_event=None):
-        if state["running"]:
-            return
-        configure_duration_widget(
-            items,
-            items["Model"].CurrentText or DEFAULT_DURATION_MODEL,
-            state["duration_kind"],
-        )
-
     window.On.CineMotionWin.Close = close
-    window.On.Grab.Clicked = grab
-    window.On.Generate.Clicked = generate
-    window.On.Stop.Clicked = stop
-    window.On.Pump.Clicked = pump
-    window.On.Close.Clicked = close
+    for button_id, handler in (
+        ("Generate", generate_camera),
+        ("EffectsGenerate", generate_effects),
+        ("BatchGenerate", lambda _e=None: generate_batch(False)),
+        ("RetryFailed", lambda _e=None: generate_batch(True)),
+        ("Stop", stop),
+        ("EffectsStop", stop),
+        ("BatchCancel", stop),
+        ("Close", close),
+        ("EffectsClose", close),
+        ("BatchClose", close),
+        ("Pump", pump),
+        ("RefreshSource", refresh_source),
+        ("EffectsRefreshSource", refresh_source),
+        ("SetIn", set_in),
+        ("SetOut", set_out),
+        ("DifferentOut", different_out),
+        ("ApprovePreview", approve_preview),
+        ("RegeneratePreview", regenerate_preview),
+        ("CancelPreview", cancel_preview),
+        ("BatchRefresh", refresh_bins),
+    ):
+        try:
+            getattr(window.On, button_id).Clicked = handler
+        except Exception:
+            pass
     try:
-        window.On.Feature.CurrentIndexChanged = on_feature_or_transition
-        window.On.Transition.CurrentIndexChanged = on_feature_or_transition
+        window.On.Tabs.CurrentIndexChanged = on_tab_changed
+        window.On.EffectPreset.CurrentIndexChanged = lambda _e=None: sync_effect_controls()
         window.On.Model.CurrentIndexChanged = on_model_changed
+        window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
     except Exception:
         pass
+
+    refresh_bins()
+    refresh_source()
+    sync_effect_controls()
     window.Show()
     dispatcher.RunLoop()
     window.Hide()
