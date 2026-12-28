@@ -9,19 +9,29 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from cinemotion.ui import (
     CARD_STYLESHEET,
+    IMAGE_SOURCE_PLACEHOLDER,
+    THUMB_STACK_DUAL,
+    THUMB_STACK_SINGLE,
     WINDOW_GEOMETRY,
     WINDOW_MIN_SIZE,
     WINDOW_STYLESHEET,
+    apply_effects_thumb_mode,
     apply_window_layout,
     build_batch_page,
     build_effects_page,
     build_main_layout,
     create_main_window,
+    effects_thumb_stack_index,
     run_ui,
     tab_bar_label,
     window_creation_attrs,
 )
-from cinemotion.workflow import TAB_LABELS
+from cinemotion.workflow import (
+    TAB_LABELS,
+    WORKFLOW_IMAGE_MOVE_EFFECT,
+    WORKFLOW_STATIC_EFFECT,
+    WORKFLOW_VIDEO_EFFECT,
+)
 from test_timelapse_motion import FakeUI, _collect_ids, _collect_text
 
 
@@ -128,6 +138,20 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("EffectsVideoFill", ids)
         self.assertIn("Camera Move", labels)
         self.assertNotIn("Grab Frames", labels)
+        self.assertNotIn("SetIn", ids)
+        self.assertNotIn("SetOut", ids)
+        self.assertNotIn("Set In @ Playhead", labels)
+        self.assertNotIn("Set Out @ Playhead", labels)
+        self.assertNotIn("DifferentOut", ids)
+        self.assertNotIn("Use a different Out photo", labels)
+        self.assertIn("BrowseSource", ids)
+        self.assertIn("EffectsBrowseSource", ids)
+        self.assertIn("Browse…", labels)
+        self.assertIn("EffectsThumbStack", ids)
+        self.assertIn("SourceThumb", ids)
+        self.assertIn("InThumb", ids)
+        self.assertIn("OutThumb", ids)
+        self.assertIn(IMAGE_SOURCE_PLACEHOLDER, labels)
 
     def test_run_ui_tracks_tab_index_in_python_state(self):
         source = inspect.getsource(run_ui)
@@ -205,6 +229,31 @@ class LayoutTests(unittest.TestCase):
         results_min = (results.get("spec") or {}).get("MinimumSize") if isinstance(results, dict) else getattr(results, "MinimumSize", None)
         self.assertEqual(results_weight, 0)
         self.assertEqual(results_min, [0, 72])
+
+    def test_effects_thumbnails_switch_between_single_and_dual_modes(self):
+        layout = build_main_layout(FakeUI())
+        stack = _find_by_id(layout, "EffectsThumbStack")
+        self.assertIsNotNone(stack)
+        children = getattr(stack, "children", None) or []
+        self.assertEqual(len(children), 2)
+        self.assertEqual(getattr(stack, "CurrentIndex", None), THUMB_STACK_SINGLE)
+        self.assertEqual(effects_thumb_stack_index(WORKFLOW_IMAGE_MOVE_EFFECT), THUMB_STACK_SINGLE)
+        self.assertEqual(effects_thumb_stack_index(WORKFLOW_STATIC_EFFECT), THUMB_STACK_SINGLE)
+        self.assertEqual(effects_thumb_stack_index(WORKFLOW_VIDEO_EFFECT), THUMB_STACK_DUAL)
+
+        items = {"EffectsThumbStack": stack}
+        self.assertEqual(apply_effects_thumb_mode(items, WORKFLOW_IMAGE_MOVE_EFFECT), THUMB_STACK_SINGLE)
+        self.assertEqual(stack.CurrentIndex, THUMB_STACK_SINGLE)
+        self.assertEqual(apply_effects_thumb_mode(items, WORKFLOW_STATIC_EFFECT), THUMB_STACK_SINGLE)
+        self.assertEqual(stack.CurrentIndex, THUMB_STACK_SINGLE)
+        self.assertEqual(apply_effects_thumb_mode(items, WORKFLOW_VIDEO_EFFECT), THUMB_STACK_DUAL)
+        self.assertEqual(stack.CurrentIndex, THUMB_STACK_DUAL)
+        source = inspect.getsource(run_ui)
+        self.assertIn("apply_effects_thumb_mode", source)
+        self.assertNotIn("SetIn", source)
+        self.assertNotIn("SetOut", source)
+        self.assertNotIn("DifferentOut", source)
+        self.assertNotIn("different_out", source)
 
 
 if __name__ == "__main__":

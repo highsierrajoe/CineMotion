@@ -465,10 +465,22 @@ QPushButton {
 }
 """
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
+IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
+VIDEO_SOURCE_PLACEHOLDER = "Mark I / O in the Source Viewer (or Timeline) and click Refresh."
+IMAGE_FILE_FILTER = "Images (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic)"
+STILL_FILE_TYPES = (
+    ("JPEG", "*.jpg *.jpeg"),
+    ("PNG", "*.png"),
+    ("TIFF", "*.tif *.tiff"),
+    ("WebP", "*.webp"),
+    ("HEIC", "*.heic"),
+    ("All photos", "*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic"),
+)
 GENERATION_CONTROL_IDS = (
     "RefreshSource",
-    "SetIn",
-    "SetOut",
+    "EffectsRefreshSource",
+    "BrowseSource",
+    "EffectsBrowseSource",
     "Generate",
     "EffectsGenerate",
     "Move",
@@ -477,7 +489,6 @@ GENERATION_CONTROL_IDS = (
     "EffectPreset",
     "CustomPrompt",
     "PreviewCheck",
-    "DifferentOut",
     "Duration",
     "EffectsDuration",
     "BatchDuration",
@@ -988,32 +999,155 @@ def _left_row(ui, *children):
     return ui.HGroup({"Weight": 0, "Spacing": 8}, list(children) + [_trailing_spacer(ui)])
 
 
+def source_placeholder_text(tab=None, workflow=None):
+    if tab == TAB_EFFECTS and normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT:
+        return VIDEO_SOURCE_PLACEHOLDER
+    return IMAGE_SOURCE_PLACEHOLDER
+
+
+def still_source_mode(tab=None, workflow=None):
+    if tab == TAB_CAMERA:
+        return True
+    if tab == TAB_EFFECTS:
+        return normalize_effect_workflow(workflow) != WORKFLOW_VIDEO_EFFECT
+    return True
+
+
+THUMB_STACK_SINGLE = 0
+THUMB_STACK_DUAL = 1
+
+
+def effects_thumb_stack_index(workflow=None):
+    """Page 0 is the single source thumbnail; page 1 is side-by-side In/Out."""
+    if normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT:
+        return THUMB_STACK_DUAL
+    return THUMB_STACK_SINGLE
+
+
+def set_stack_index(widget, index):
+    if widget is None:
+        return False
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        return False
+    applied = False
+    try:
+        widget.CurrentIndex = index
+        applied = True
+    except Exception:
+        try:
+            widget["CurrentIndex"] = index
+            applied = True
+        except Exception:
+            pass
+    return applied
+
+
+def apply_effects_thumb_mode(items, workflow=None):
+    index = effects_thumb_stack_index(workflow)
+    set_stack_index(_item(items, "EffectsThumbStack"), index)
+    return index
+
+
+def _normalize_requested_path(path):
+    if path in (None, "", False):
+        return None
+    if isinstance(path, (list, tuple)):
+        path = path[0] if path else None
+    elif isinstance(path, dict):
+        path = path.get(1) or path.get("filename") or path.get("path") or next(iter(path.values()), None)
+    if path in (None, "", False):
+        return None
+    return str(path)
+
+
+def _tk_request_image_file():
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except Exception:
+        return None
+    root = None
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        path = filedialog.askopenfilename(
+            title="Select a photo",
+            filetypes=list(STILL_FILE_TYPES),
+        )
+        return path or None
+    except Exception:
+        return None
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def request_image_file(fusion=None, fallback=None):
+    """Open Fusion's native file picker, with a graceful fallback."""
+    requester = getattr(fusion, "RequestFile", None) if fusion is not None else None
+    if callable(requester):
+        for args in (
+            (),
+            ("", IMAGE_FILE_FILTER, "Select a photo"),
+            (IMAGE_FILE_FILTER, "Select a photo"),
+            ("", IMAGE_FILE_FILTER),
+        ):
+            try:
+                path = requester(*args)
+            except Exception:
+                continue
+            return _normalize_requested_path(path)
+    if callable(fallback):
+        return _normalize_requested_path(fallback())
+    return _normalize_requested_path(_tk_request_image_file())
+
+
 def _source_card(ui, effects=False):
     children = [
-        ui.HGroup({"Weight": 0}, [
+        ui.HGroup({"Weight": 0, "Spacing": 8}, [
             _section_label(ui, "Source"),
             ui.Button({"ID": "EffectsRefreshSource" if effects else "RefreshSource", "Text": "Refresh", "Weight": 0}),
+            ui.Button({"ID": "EffectsBrowseSource" if effects else "BrowseSource", "Text": "Browse…", "Weight": 0}),
         ]),
         ui.Label({
             "ID": "EffectsSourceSummary" if effects else "SourceSummary",
-            "Text": "Refresh to detect the active clip, marks, or still.",
+            "Text": IMAGE_SOURCE_PLACEHOLDER,
             "WordWrap": True,
             "Weight": 0,
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
     if effects:
-        children.extend([
-            ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-                ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "SetIn", "Text": "Set In @ Playhead"}),
-                ui.Button({"ID": "SetOut", "Text": "Set Out @ Playhead"}),
-                ui.Button({"ID": "DifferentOut", "Text": "Use a different Out photo"}),
-            ]),
+        single_page = ui.VGroup({"ID": "EffectsSingleThumbPage", "Weight": 0, "Spacing": 0}, [
+            ui.Label({
+                "ID": "SourceThumb",
+                "Text": "Source",
+                "Weight": 0,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
         ])
+        dual_page = ui.HGroup({"ID": "EffectsDualThumbPage", "Weight": 0, "Spacing": 8}, [
+            ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+            ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+        ])
+        stack_factory = getattr(ui, "Stack", None)
+        if callable(stack_factory):
+            children.append(stack_factory({
+                "ID": "EffectsThumbStack",
+                "Weight": 0,
+                "CurrentIndex": THUMB_STACK_SINGLE,
+            }, [single_page, dual_page]))
+        else:
+            children.extend([single_page, dual_page])
     return ui.VGroup({
         "ID": "EffectsSourceCard" if effects else "SourceCard",
         "Weight": 0,
@@ -1437,7 +1571,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "tab": int(prefs.get("tab") or 0),
         "in_override": None,
         "out_override": None,
-        "different_out": None,
         "preview_job": None,
         "preview_end": None,
         "batch_results": [],
@@ -1567,17 +1700,17 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         return set_duration_value(items, widget_id, seconds, model_name, state["duration_kind"])
 
     def sync_effect_controls():
-        source = state.get("source")
         running = state["running"] or state["previewing"]
         workflow = current_effect_workflow()
         motion_on = (not running) and camera_motion_enabled(workflow=workflow)
         set_widget_enabled(_item(items, "EffectsMove"), motion_on)
         set_widget_enabled(_item(items, "EffectsMoveLabel"), motion_on)
-        still = source_is_still(source)
-        video_mode = workflow == WORKFLOW_VIDEO_EFFECT
-        set_widget_enabled(_item(items, "DifferentOut"), (not running) and workflow == WORKFLOW_STATIC_EFFECT)
-        set_widget_enabled(_item(items, "SetIn"), (not running) and video_mode)
-        set_widget_enabled(_item(items, "SetOut"), (not running) and video_mode)
+        still_mode = still_source_mode(state.get("tab"), workflow)
+        set_widget_enabled(_item(items, "BrowseSource"), (not running))
+        set_widget_hidden(_item(items, "BrowseSource"), False)
+        set_widget_enabled(_item(items, "EffectsBrowseSource"), (not running) and still_mode and state.get("tab") == TAB_EFFECTS)
+        set_widget_hidden(_item(items, "EffectsBrowseSource"), (not still_mode) and state.get("tab") == TAB_EFFECTS)
+        apply_effects_thumb_mode(items, workflow)
         preview_ready = bool(state.get("previewing"))
         set_widget_enabled(_item(items, "ApprovePreview"), preview_ready)
         set_widget_enabled(_item(items, "RegeneratePreview"), preview_ready)
@@ -1597,38 +1730,65 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_enabled(_item(items, "BatchPrompt"), effect_on)
 
     def update_thumbs():
+        set_widget_text(_item(items, "SourceThumb"), thumbnail_html(state.get("before")) or "Source")
         set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
-        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after") or state.get("different_out")) or "Out")
+        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after")) or "Out")
         set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
         set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
+
+    def update_source_placeholders():
+        placeholder = source_placeholder_text(state.get("tab"), current_effect_workflow())
+        if not state.get("source"):
+            set_widget_text(_item(items, "SourceSummary"), IMAGE_SOURCE_PLACEHOLDER)
+            set_widget_text(_item(items, "EffectsSourceSummary"), placeholder)
+
+    def apply_detected_source(source, log_prefix="Source"):
+        state["source"] = source
+        state["in_override"] = None
+        state["out_override"] = None
+        folder = os.path.join(bridge.output_dir(), "frames")
+        frames = bridge.grab_source_frames(folder, source)
+        state["before"] = frames.get("before")
+        state["after"] = frames.get("after")
+        summary = bridge.source_summary(source)
+        set_widget_text(_item(items, "SourceSummary"), summary)
+        set_widget_text(_item(items, "EffectsSourceSummary"), summary)
+        update_thumbs()
+        if source and not source_is_still(source):
+            apply_auto_duration(source, "EffectsDuration")
+        log(f"{log_prefix}: {summary}")
+        return summary
 
     def refresh_source(_event=None):
         if state["running"]:
             return
         try:
-            prefer_video = current_effect_workflow() == WORKFLOW_VIDEO_EFFECT
-            source = bridge.detect_source(prefer_video=prefer_video)
-            state["source"] = source
-            state["in_override"] = None
-            state["out_override"] = None
-            folder = os.path.join(bridge.output_dir(), "frames")
-            frames = bridge.grab_source_frames(
-                folder,
-                source,
-                in_override=state.get("in_override"),
-                out_override=state.get("out_override"),
-            )
-            state["before"] = frames.get("before")
-            state["after"] = frames.get("after")
-            summary = bridge.source_summary(source)
-            set_widget_text(_item(items, "SourceSummary"), summary)
-            set_widget_text(_item(items, "EffectsSourceSummary"), summary)
-            update_thumbs()
-            if prefer_video or (source and not source_is_still(source)):
-                apply_auto_duration(source, "EffectsDuration")
-            log(f"Source: {summary}")
+            workflow = current_effect_workflow()
+            if still_source_mode(state.get("tab"), workflow):
+                source = bridge.detect_source(prefer_still=True)
+            else:
+                source = bridge.detect_source(prefer_video=True)
+            apply_detected_source(source)
         except Exception as error:
+            state["source"] = None
+            update_source_placeholders()
             log(f"Refresh failed: {error}")
+        sync_effect_controls()
+
+    def browse_still(_event=None):
+        if state["running"]:
+            return
+        if not still_source_mode(state.get("tab"), current_effect_workflow()):
+            log("Browse is available for photo workflows")
+            return
+        try:
+            path = request_image_file(fusion)
+            if not path:
+                return
+            source = bridge.file_still_source(path)
+            apply_detected_source(source, log_prefix="Browsed photo")
+        except Exception as error:
+            log(f"Browse failed: {error}")
         sync_effect_controls()
 
     def refresh_bins(_event=None):
@@ -1910,13 +2070,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 motion,
                 custom_prompt=custom,
                 preview=preview,
-                different_out=state.get("different_out"),
                 workflow_mode=workflow_mode,
             )
             settings = current_settings(TAB_EFFECTS)
             request = {
                 "start_path": state["before"],
-                "end_path": state.get("different_out") or (state.get("after") if plan["use_clip_motion"] else None),
+                "end_path": state.get("after") if plan["use_clip_motion"] else None,
                 "preset": plan["transition"],
                 "season_pair": plan.get("season_pair") or season_pair_for_preset(preset_label),
                 "custom_prompt": plan["custom_prompt"],
@@ -2312,7 +2471,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in (0, 1, 2):
             index = state["tab"]
         set_tab(index)
+        update_source_placeholders()
         sync_effect_controls()
+        if index in (TAB_CAMERA, TAB_EFFECTS) and not state["running"]:
+            refresh_source()
 
     def on_model_changed(_event=None):
         if state["running"]:
@@ -2322,49 +2484,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         configure_duration_widget(items, model_name, state["duration_kind"], "EffectsDuration", "EffectsDurationLabel")
         configure_duration_widget(items, model_name, state["duration_kind"], "BatchDuration", "BatchDurationLabel")
         persist()
-
-    def apply_mark_source(source, which):
-        state["source"] = source
-        state["in_override"] = source.get("in_frame")
-        state["out_override"] = source.get("out_frame")
-        folder = os.path.join(bridge.output_dir(), "frames")
-        frames = bridge.grab_source_frames(
-            folder,
-            source,
-            in_override=state.get("in_override"),
-            out_override=state.get("out_override"),
-        )
-        state["before"] = frames.get("before") or state.get("before")
-        state["after"] = frames.get("after") or state.get("after")
-        summary = bridge.source_summary(source)
-        set_widget_text(_item(items, "SourceSummary"), summary)
-        set_widget_text(_item(items, "EffectsSourceSummary"), summary)
-        update_thumbs()
-        apply_auto_duration(source, "EffectsDuration")
-        log(f"Set {which} at playhead  ·  {summary}")
-
-    def set_in(_event=None):
-        try:
-            source = bridge.set_mark_from_playhead(state.get("source"), "in")
-            apply_mark_source(source, "In")
-        except Exception as error:
-            log(f"Set In failed: {error}")
-
-    def set_out(_event=None):
-        try:
-            source = bridge.set_mark_from_playhead(state.get("source"), "out")
-            apply_mark_source(source, "Out")
-        except Exception as error:
-            log(f"Set Out failed: {error}")
-
-    def different_out(_event=None):
-        paths = bridge.selected_media_paths()
-        if not paths:
-            log("Select a still in the Media Pool to use as the Out photo")
-            return
-        state["different_out"] = paths[-1]
-        update_thumbs()
-        log(f"Using different Out photo: {state['different_out']}")
 
     try:
         dispatcher.On.Timeout = on_timeout
@@ -2389,9 +2508,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("Pump", pump),
         ("RefreshSource", refresh_source),
         ("EffectsRefreshSource", refresh_source),
-        ("SetIn", set_in),
-        ("SetOut", set_out),
-        ("DifferentOut", different_out),
+        ("BrowseSource", browse_still),
+        ("EffectsBrowseSource", browse_still),
         ("ApprovePreview", approve_preview),
         ("RegeneratePreview", regenerate_preview),
         ("CancelPreview", cancel_preview),
@@ -2418,7 +2536,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     bind_tab_handler()
     try:
         window.On.EffectPreset.CurrentIndexChanged = lambda _e=None: sync_effect_controls()
-        window.On.EffectsWorkflow.CurrentIndexChanged = lambda _e=None: (sync_effect_controls(), refresh_source())
+        window.On.EffectsWorkflow.CurrentIndexChanged = lambda _e=None: (
+            update_source_placeholders(),
+            sync_effect_controls(),
+            refresh_source(),
+        )
         window.On.Model.CurrentIndexChanged = on_model_changed
         window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
         window.On.BatchMode.CurrentIndexChanged = lambda _e=None: (sync_batch_controls(), update_batch_count())

@@ -52,10 +52,14 @@ def clip_type(clip):
     return str(props.get("Type") or props.get("Clip Type") or "").strip()
 
 
+def is_still_path(path):
+    ext = os.path.splitext(str(path or ""))[1].lower()
+    return ext in STILL_EXTENSIONS
+
+
 def is_still_clip(clip):
     path = clip_file_path(clip)
-    ext = os.path.splitext(path)[1].lower()
-    if ext in STILL_EXTENSIONS:
+    if is_still_path(path):
         return True
     kind = clip_type(clip).lower()
     return kind == "still" or kind == "still image"
@@ -204,14 +208,28 @@ class ResolveBridge:
         self.export_frame_at_timecode(frames_to_timecode(video["out"], fps, start_tc), after)
         return {"before": before, "after": after}
 
+    def selected_media_clips(self):
+        return list(_call(self.media_pool, "GetSelectedClips") or [])
+
     def selected_media_paths(self):
-        clips = self.media_pool.GetSelectedClips() or []
         paths = []
-        for clip in clips:
+        for clip in self.selected_media_clips():
             path = clip_file_path(clip)
             if path:
                 paths.append(path)
         return paths
+
+    def first_selected_still(self):
+        for clip in self.selected_media_clips():
+            if is_still_clip(clip):
+                return clip
+        return None
+
+    def first_selected_video(self):
+        for clip in self.selected_media_clips():
+            if not is_still_clip(clip):
+                return clip
+        return None
 
     def current_folder(self):
         return _call(self.media_pool, "GetCurrentFolder")
@@ -383,10 +401,132 @@ class ResolveBridge:
             "marked": False,
         }
 
-    def detect_source(self, prefer_video=False):
-        selected = self.media_pool.GetSelectedClips() or []
+    def timeline_item_for_source(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        if not timeline:
+            return None
+        item = _call(timeline, "GetCurrentVideoItem")
+        if item is None:
+            selected_items = _call(timeline, "GetSelectedClips") or []
+            item = selected_items[0] if selected_items else None
+        if item is None:
+            item = self.topmost_clip_at_playhead(timeline)
+        return item
+
+    def timeline_marks_source(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        if not timeline:
+            return None
+        marks = video_mark_range(_call(timeline, "GetMarkInOut") or {})
+        if not marks:
+            return None
+        return {
+            "kind": "timeline-marks",
+            "name": "Timeline In/Out",
+            "type": "marks",
+            "in_frame": marks[0],
+            "out_frame": marks[1],
+            "duration": max(1, marks[1] - marks[0] + 1),
+            "timeline": timeline,
+            "item": None,
+            "media": None,
+            "path": None,
+            "still": False,
+            "marked": True,
+        }
+
+    def timeline_frame_source(self, timeline=None):
+        timeline = timeline or self.project.GetCurrentTimeline()
+        if not timeline:
+            return None
+        frame = self.playhead_frame(timeline)
+        return {
+            "kind": "timeline-frame",
+            "name": "Timeline frame",
+            "type": "still",
+            "in_frame": frame,
+            "out_frame": frame,
+            "duration": 1,
+            "timeline": timeline,
+            "item": None,
+            "media": None,
+            "path": None,
+            "still": True,
+            "marked": False,
+        }
+
+    def file_still_source(self, path):
+        resolved = os.path.abspath(os.path.expanduser(str(path or "").strip()))
+        if not resolved or not os.path.isfile(resolved):
+            raise ResolveBridgeError("Could not open the selected photo")
+        if not is_still_path(resolved):
+            raise ResolveBridgeError(
+                "Choose a photo (.jpg, .jpeg, .png, .tif, .tiff, .webp, or .heic)"
+            )
+        return {
+            "kind": "file",
+            "name": os.path.basename(resolved),
+            "type": "still",
+            "in_frame": 0,
+            "out_frame": 0,
+            "duration": 1,
+            "timeline": None,
+            "item": None,
+            "media": None,
+            "path": resolved,
+            "still": True,
+            "marked": False,
+        }
+
+    def detect_still_source(self):
+        still = self.first_selected_still()
+        if still is not None:
+            source = self.media_pool_source(still)
+            if source:
+                return source
+        timeline = self.project.GetCurrentTimeline()
+        if timeline:
+            item = self.timeline_item_for_source(timeline)
+            source = self.timeline_clip_source(timeline, item)
+            if source and source.get("still"):
+                return source
+            frame_source = self.timeline_frame_source(timeline)
+            if frame_source:
+                return frame_source
+        raise ResolveBridgeError(
+            "Select a photo in Media Pool and click Refresh, or click Browse..."
+        )
+
+    def detect_video_source(self):
+        video = self.first_selected_video()
+        if video is not None:
+            marked = self.media_pool_source(video, require_marks=True)
+            if marked:
+                return marked
+        timeline = self.project.GetCurrentTimeline()
+        marks_source = self.timeline_marks_source(timeline)
+        if marks_source:
+            return marks_source
+        if timeline:
+            source = self.timeline_clip_source(timeline, self.timeline_item_for_source(timeline))
+            if source:
+                return source
+        if video is not None:
+            source = self.media_pool_source(video)
+            if source:
+                return source
+        raise ResolveBridgeError(
+            "Mark I / O in the Source Viewer (or Timeline) and click Refresh."
+        )
+
+    def detect_source(self, prefer_video=False, prefer_still=False):
+        if prefer_still:
+            return self.detect_still_source()
+        if prefer_video:
+            return self.detect_video_source()
+        selected = self.selected_media_clips()
         selected_clip = selected[0] if selected else None
-        if selected_clip is not None and is_still_clip(selected_clip) and not prefer_video:
+        if selected_clip is not None and is_still_clip(selected_clip):
             source = self.media_pool_source(selected_clip)
             if source:
                 return source
@@ -397,29 +537,10 @@ class ResolveBridge:
 
         timeline = self.project.GetCurrentTimeline()
         if timeline:
-            marks = video_mark_range(_call(timeline, "GetMarkInOut") or {})
-            if marks:
-                return {
-                    "kind": "timeline-marks",
-                    "name": "Timeline In/Out",
-                    "type": "marks",
-                    "in_frame": marks[0],
-                    "out_frame": marks[1],
-                    "duration": max(1, marks[1] - marks[0] + 1),
-                    "timeline": timeline,
-                    "item": None,
-                    "media": None,
-                    "path": None,
-                    "still": False,
-                    "marked": True,
-                }
-            item = _call(timeline, "GetCurrentVideoItem")
-            if item is None:
-                selected_items = _call(timeline, "GetSelectedClips") or []
-                item = selected_items[0] if selected_items else None
-            if item is None:
-                item = self.topmost_clip_at_playhead(timeline)
-            source = self.timeline_clip_source(timeline, item)
+            marks_source = self.timeline_marks_source(timeline)
+            if marks_source:
+                return marks_source
+            source = self.timeline_clip_source(timeline, self.timeline_item_for_source(timeline))
             if source:
                 return source
         if selected_clip is not None:
@@ -446,6 +567,8 @@ class ResolveBridge:
             label = "Timeline In/Out"
         elif source.get("kind") == "media-pool-marks":
             label = "Source Viewer In/Out"
+        elif source.get("kind") == "media-pool" and not source.get("marked"):
+            label = "Using full clip (mark I/O in Source Viewer and click Refresh to trim)"
         else:
             label = kind
         seconds = duration_seconds_from_frames(source.get("in_frame") or 0, source.get("out_frame") or 0, fps)
@@ -466,6 +589,10 @@ class ResolveBridge:
                 "after": out_override,
                 "source": source,
             }
+
+        if source.get("kind") == "timeline-frame":
+            self.export_playhead_frame(before)
+            return {"before": before, "after": None, "source": source}
 
         if source.get("kind") == "timeline-marks":
             start_frame = self.timeline_start_frame(timeline)
@@ -522,69 +649,6 @@ class ResolveBridge:
                 return {"before": source["path"], "after": source["path"], "source": source}
             raise ResolveBridgeError("Could not export Media Pool clip frames")
         return {"before": before, "after": after, "source": source}
-
-    def timeline_source_for_marks(self, source=None):
-        timeline = self.project.GetCurrentTimeline()
-        if not timeline:
-            raise ResolveBridgeError("No active timeline")
-        if source and source.get("kind") == "timeline-clip" and source.get("item") is not None:
-            source = dict(source)
-            source["timeline"] = timeline
-            return source
-        item = _call(timeline, "GetCurrentVideoItem")
-        if item is None:
-            selected_items = _call(timeline, "GetSelectedClips") or []
-            item = selected_items[0] if selected_items else None
-        if item is None:
-            item = self.topmost_clip_at_playhead(timeline)
-        detected = self.timeline_clip_source(timeline, item)
-        if detected:
-            if source:
-                detected["in_frame"] = source.get("in_frame", detected["in_frame"])
-                detected["out_frame"] = source.get("out_frame", detected["out_frame"])
-            return detected
-        if source and source.get("timeline") is timeline:
-            return dict(source)
-        marks = video_mark_range(_call(timeline, "GetMarkInOut") or {})
-        playhead = self.playhead_frame(timeline)
-        return {
-            "kind": "timeline-marks",
-            "name": "Timeline In/Out",
-            "type": "marks",
-            "in_frame": marks[0] if marks else playhead,
-            "out_frame": marks[1] if marks else playhead,
-            "duration": 1,
-            "timeline": timeline,
-            "item": None,
-            "media": None,
-            "path": None,
-            "still": False,
-            "marked": bool(marks),
-        }
-
-    def set_mark_from_playhead(self, source, which="in"):
-        source = self.timeline_source_for_marks(source)
-        timeline = source.get("timeline") or self.project.GetCurrentTimeline()
-        if not timeline:
-            raise ResolveBridgeError("No active timeline")
-        playhead = self.playhead_frame(timeline)
-        if source.get("kind") == "timeline-clip":
-            start = int(_call(source.get("item"), "GetStart") or source.get("in_frame") or 0)
-            end = int(_call(source.get("item"), "GetEnd") or ((source.get("out_frame") or start) + 1))
-            if playhead < start or playhead >= end:
-                raise ResolveBridgeError("Playhead is outside the current clip")
-        if which == "out":
-            source["out_frame"] = playhead
-            if int(source.get("in_frame") or 0) > playhead:
-                source["in_frame"] = playhead
-        else:
-            source["in_frame"] = playhead
-            if int(source.get("out_frame") or playhead) < playhead:
-                source["out_frame"] = playhead
-        source["span"] = max(1, int(source["out_frame"]) - int(source["in_frame"]) + 1)
-        source["marked"] = True
-        source["still"] = False
-        return source
 
     def source_duration_seconds(self, source, model=None):
         if not source or source.get("still"):

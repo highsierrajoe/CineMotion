@@ -196,7 +196,6 @@ def plan_generation(
     motion,
     custom_prompt="",
     preview=False,
-    different_out=None,
     workflow_mode=None,
 ):
     """Return a generation plan for the active tab and detected source."""
@@ -233,12 +232,11 @@ def plan_generation(
             "effect_workflow": mode,
         }
     if mode == WORKFLOW_VIDEO_EFFECT:
-        needs_end = not different_out
         return {
             "feature": "transition",
             "transition": preset_id,
-            "workflow": "generated-end-frame" if needs_end else "two-frame",
-            "needs_end_frame": needs_end,
+            "workflow": "generated-end-frame",
+            "needs_end_frame": True,
             "moving_twilight": False,
             "moving_effect": False,
             "preview": bool(preview),
@@ -249,12 +247,11 @@ def plan_generation(
             "effect_workflow": mode,
         }
     if mode == WORKFLOW_STATIC_EFFECT:
-        needs_end = not different_out
         return {
             "feature": "transition",
             "transition": preset_id,
-            "workflow": "generated-end-frame" if needs_end else "two-frame",
-            "needs_end_frame": needs_end,
+            "workflow": "generated-end-frame",
+            "needs_end_frame": True,
             "moving_twilight": False,
             "moving_effect": False,
             "preview": bool(preview),
@@ -267,14 +264,11 @@ def plan_generation(
     moving = uses_moving_twilight(source, preset_id, motion)
     if not still:
         moving = False
-    needs_end = True
-    if different_out:
-        needs_end = False
     return {
         "feature": "transition",
         "transition": preset_id,
-        "workflow": "generated-end-frame" if needs_end else "two-frame",
-        "needs_end_frame": needs_end,
+        "workflow": "generated-end-frame",
+        "needs_end_frame": True,
         "moving_twilight": moving and preset_id == "day-to-night",
         "moving_effect": moving,
         "preview": bool(preview),
