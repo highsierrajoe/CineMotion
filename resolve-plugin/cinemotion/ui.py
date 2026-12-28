@@ -392,25 +392,61 @@ DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
 PREVIEW_DEFAULT = False
+WINDOW_GEOMETRY = [120, 60, 820, 760]
+WINDOW_MIN_SIZE = [780, 680]
+DURATION_SUFFIX = " s"
+DURATION_SPIN_MIN_SIZE = [96, 26]
+PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
+SECTION_LABEL_STYLESHEET = (
+    "background: transparent; border: none; padding: 0; "
+    "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;"
+)
+SPIN_STYLESHEET = """
+QSpinBox {
+  background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
+  border-radius: 3px; padding: 2px 18px 2px 8px; min-width: 72px;
+}
+QSpinBox QLineEdit {
+  background: transparent; color: #f2f2f2; border: none; padding: 0;
+}
+"""
 WINDOW_STYLESHEET = """
 QWidget { background-color: #1b1b1b; color: #ececec; font-size: 12px; }
-QLabel { color: #ececec; }
-QComboBox, QSpinBox, QLineEdit, QTextEdit {
+QLabel { background: transparent; border: none; padding: 0; color: #ececec; }
+QComboBox, QLineEdit, QTextEdit {
   background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
   border-radius: 3px; padding: 3px 6px;
+}
+QSpinBox {
+  background-color: #2a2a2a; color: #f2f2f2; border: 1px solid #3d3d3d;
+  border-radius: 3px; padding: 2px 18px 2px 8px; min-width: 72px;
+}
+QSpinBox QLineEdit {
+  background: transparent; color: #f2f2f2; border: none; padding: 0;
 }
 QPushButton {
   background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
   border-radius: 3px; padding: 5px 10px;
 }
 QPushButton:hover { border-color: #e07a2f; }
-QCheckBox { color: #ececec; }
+QCheckBox { color: #ececec; background: transparent; border: none; }
 QTabBar::tab {
   background: #252525; color: #cfcfcf; padding: 6px 12px; border: 1px solid #3a3a3a;
 }
 QTabBar::tab:selected { background: #2f2f2f; color: #ffffff; border-bottom: 2px solid #e07a2f; }
 """
-CARD_STYLESHEET = "background-color: #242424; border: 1px solid #3a3a3a; border-radius: 6px; padding: 8px;"
+CARD_STYLESHEET = """
+QWidget {
+  background-color: #242424; border: 1px solid #3a3a3a; border-radius: 6px; padding: 8px;
+}
+QLabel {
+  background: transparent; border: none; padding: 0; color: #ececec;
+}
+QPushButton {
+  background-color: #333333; color: #f2f2f2; border: 1px solid #4a4a4a;
+  border-radius: 3px; padding: 5px 10px;
+}
+"""
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
 GENERATION_CONTROL_IDS = (
     "RefreshSource",
@@ -485,6 +521,81 @@ def set_widget_enabled(widget, enabled):
         widget["Enabled"] = bool(enabled)
     except Exception:
         pass
+
+
+def set_widget_hidden(widget, hidden):
+    if widget is None:
+        return
+    hidden = bool(hidden)
+    applied = False
+    for attr, value in (("Hidden", hidden), ("Visible", not hidden)):
+        try:
+            setattr(widget, attr, value)
+            applied = True
+            continue
+        except Exception:
+            try:
+                widget[attr] = value
+                applied = True
+            except Exception:
+                continue
+    return applied
+
+
+def tab_bar_label(label):
+    """Escape Qt mnemonic ampersands so TabBar shows a literal '&'."""
+    return str(label).replace("&", "&&")
+
+
+def window_creation_attrs():
+    return {
+        "ID": "CineMotionWin",
+        "WindowTitle": "CineMotion for Resolve",
+        "Geometry": list(WINDOW_GEOMETRY),
+        "MinimumSize": list(WINDOW_MIN_SIZE),
+        "StyleSheet": WINDOW_STYLESHEET,
+    }
+
+
+def apply_window_layout(window, width=None, height=None):
+    """Force Resolve 21.2 macOS to honor the intended window size after Show()."""
+    if window is None:
+        return False
+    width = int(width or WINDOW_GEOMETRY[2])
+    height = int(height or WINDOW_GEOMETRY[3])
+    applied = False
+    for attr, value in (
+        ("MinimumSize", list(WINDOW_MIN_SIZE)),
+        ("Geometry", [WINDOW_GEOMETRY[0], WINDOW_GEOMETRY[1], width, height]),
+    ):
+        try:
+            setattr(window, attr, value)
+            applied = True
+        except Exception:
+            try:
+                window[attr] = value
+                applied = True
+            except Exception:
+                pass
+    resize = getattr(window, "Resize", None)
+    if callable(resize):
+        try:
+            resize([width, height])
+            applied = True
+        except Exception:
+            try:
+                resize(width, height)
+                applied = True
+            except Exception:
+                pass
+    recalc = getattr(window, "RecalcLayout", None)
+    if callable(recalc):
+        try:
+            recalc()
+            applied = True
+        except Exception:
+            pass
+    return applied
 
 
 def set_generation_controls(items, running):
@@ -640,8 +751,11 @@ def duration_spin_attrs(model=DEFAULT_DURATION_MODEL, widget_id="Duration"):
         "Maximum": bounds["max"],
         "Value": bounds["default"],
         "SingleStep": 1,
-        "Suffix": "s",
-        "Weight": 0.2,
+        "Suffix": DURATION_SUFFIX,
+        "Alignment": {"AlignLeft": True, "AlignVCenter": True},
+        "MinimumSize": list(DURATION_SPIN_MIN_SIZE),
+        "StyleSheet": SPIN_STYLESHEET,
+        "Weight": 0.35,
     }
 
 
@@ -697,13 +811,26 @@ def configure_duration_widget(items, model, kind=DURATION_KIND_SPIN, widget_id="
     try:
         widget.Minimum = bounds["min"]
         widget.Maximum = bounds["max"]
-        widget.Value = clamped
         widget.SingleStep = 1
-        widget.Suffix = "s"
+        widget.Suffix = DURATION_SUFFIX
+        widget.Value = clamped
+        try:
+            widget.MinimumSize = list(DURATION_SPIN_MIN_SIZE)
+        except Exception:
+            pass
     except Exception:
         try:
             widget["Minimum"] = bounds["min"]
             widget["Maximum"] = bounds["max"]
+            widget["Suffix"] = DURATION_SUFFIX
+            widget["Value"] = clamped
+        except Exception:
+            pass
+    # Re-apply Value after Suffix so Resolve 21.2 keeps the digits visible.
+    try:
+        widget.Value = clamped
+    except Exception:
+        try:
             widget["Value"] = clamped
         except Exception:
             pass
@@ -776,11 +903,21 @@ def reset_progress(items, kind, stage="Idle", prefix="Video"):
     return apply_progress(items, kind, 0, progress_status_label(stage, 0, 0), prefix=prefix)
 
 
+def _plain_label(ui, text, **extra):
+    spec = {
+        "Text": text,
+        "Weight": extra.pop("Weight", 0),
+        "StyleSheet": PLAIN_LABEL_STYLESHEET,
+    }
+    spec.update(extra)
+    return ui.Label(spec)
+
+
 def _section_label(ui, text):
     return ui.Label({
         "Text": text,
         "Weight": 0,
-        "StyleSheet": "color: #e07a2f; font-weight: 600; letter-spacing: 0.4px;",
+        "StyleSheet": SECTION_LABEL_STYLESHEET,
     })
 
 
@@ -795,13 +932,14 @@ def _source_card(ui, effects=False):
             "Text": "Refresh to detect the active clip, marks, or still.",
             "WordWrap": True,
             "Weight": 0,
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
     if effects:
         children.extend([
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5}),
-                ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5}),
+                ui.Label({"ID": "InThumb", "Text": "In", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+                ui.Label({"ID": "OutThumb", "Text": "Out", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
             ]),
             ui.HGroup({"Weight": 0}, [
                 ui.Button({"ID": "SetIn", "Text": "Set In @ Playhead"}),
@@ -818,18 +956,28 @@ def _source_card(ui, effects=False):
 
 
 def build_camera_page(ui, duration_kind):
-    return ui.VGroup({"ID": "CameraPage", "Spacing": 8}, [
+    return ui.VGroup({"ID": "CameraPage", "Spacing": 8, "Weight": 0}, [
         _source_card(ui, effects=False),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Camera Move", "Weight": 0.3}),
+            _plain_label(ui, "Camera Move", Weight=0.3),
             ui.ComboBox({"ID": "Move", "Weight": 0.7}),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"ID": "DurationLabel", "Text": duration_field_label(), "Weight": 0.4}),
+            ui.Label({
+                "ID": "DurationLabel",
+                "Text": duration_field_label(),
+                "Weight": 0.45,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
             _duration_widget_element(ui, duration_kind),
         ]),
         ui.CheckBox(append_checkbox_attrs()),
-        ui.Label({"ID": "VideoStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        ui.Label({
+            "ID": "VideoStatus",
+            "Text": progress_status_label("Idle", 0, 0),
+            "Weight": 0,
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }),
         styled_progress_elements(ui, "Video"),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "Generate", "Text": "Generate", "StyleSheet": ACCENT_BUTTON}),
@@ -840,21 +988,31 @@ def build_camera_page(ui, duration_kind):
 
 
 def build_effects_page(ui, duration_kind):
-    return ui.VGroup({"ID": "EffectsPage", "Spacing": 8}, [
+    return ui.VGroup({"ID": "EffectsPage", "Spacing": 8, "Weight": 0}, [
         _source_card(ui, effects=True),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Effect Preset", "Weight": 0.3}),
+            _plain_label(ui, "Effect Preset", Weight=0.3),
             ui.ComboBox({"ID": "EffectPreset", "Weight": 0.7}),
         ]),
         ui.HGroup({"ID": "TimelapseMotionRow", "Weight": 0}, [
-            ui.Label({"ID": "TimelapseMotionLabel", "Text": "Camera Motion", "Weight": 0.3}),
+            ui.Label({
+                "ID": "TimelapseMotionLabel",
+                "Text": "Camera Motion",
+                "Weight": 0.3,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
             ui.ComboBox({"ID": "TimelapseMotion", "Weight": 0.7}),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"ID": "SeasonLabel", "Text": "Season Pair", "Weight": 0.3}),
+            ui.Label({
+                "ID": "SeasonLabel",
+                "Text": "Season Pair",
+                "Weight": 0.3,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
             ui.ComboBox({"ID": "Season", "Weight": 0.7}),
         ]),
-        ui.Label({"Text": "Custom Prompt", "Weight": 0}),
+        _plain_label(ui, "Custom Prompt"),
         ui.LineEdit({"ID": "CustomPrompt", "PlaceholderText": "Required for Custom; otherwise added as creative direction", "Weight": 0}),
         ui.CheckBox({
             "ID": "PreviewCheck",
@@ -862,11 +1020,17 @@ def build_effects_page(ui, duration_kind):
             "Checked": PREVIEW_DEFAULT,
             "Weight": 0,
         }),
-        ui.VGroup({"ID": "PreviewPanel", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+        ui.VGroup({
+            "ID": "PreviewPanel",
+            "Weight": 0,
+            "Spacing": 6,
+            "Hidden": not PREVIEW_DEFAULT,
+            "StyleSheet": CARD_STYLESHEET,
+        }, [
             _section_label(ui, "Start / AI End preview"),
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"ID": "PreviewStart", "Text": "Start", "Weight": 0.5}),
-                ui.Label({"ID": "PreviewEnd", "Text": "AI End", "Weight": 0.5}),
+                ui.Label({"ID": "PreviewStart", "Text": "Start", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+                ui.Label({"ID": "PreviewEnd", "Text": "AI End", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
             ]),
             ui.HGroup({"Weight": 0}, [
                 ui.Button({"ID": "ApprovePreview", "Text": "Approve & Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
@@ -875,12 +1039,27 @@ def build_effects_page(ui, duration_kind):
             ]),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"ID": "EffectsDurationLabel", "Text": duration_field_label(), "Weight": 0.35}),
+            ui.Label({
+                "ID": "EffectsDurationLabel",
+                "Text": duration_field_label(),
+                "Weight": 0.45,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
             _duration_widget_element(ui, duration_kind, widget_id="EffectsDuration"),
         ]),
-        ui.Label({"ID": "ImageStatus", "Text": "Image Generation (Nano Banana)  ·  Idle", "Weight": 0}),
+        ui.Label({
+            "ID": "ImageStatus",
+            "Text": "Image Generation (Nano Banana)  ·  Idle",
+            "Weight": 0,
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }),
         styled_progress_elements(ui, "Image"),
-        ui.Label({"ID": "EffectsVideoStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        ui.Label({
+            "ID": "EffectsVideoStatus",
+            "Text": progress_status_label("Idle", 0, 0),
+            "Weight": 0,
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }),
         styled_progress_elements(ui, "EffectsVideo"),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "EffectsGenerate", "Text": "Generate", "StyleSheet": ACCENT_BUTTON}),
@@ -891,41 +1070,56 @@ def build_effects_page(ui, duration_kind):
 
 
 def build_batch_page(ui, duration_kind):
-    return ui.VGroup({"ID": "BatchPage", "Spacing": 8}, [
+    return ui.VGroup({"ID": "BatchPage", "Spacing": 8, "Weight": 0}, [
         ui.VGroup({"Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Media Pool bin"),
             ui.HGroup({"Weight": 0}, [
                 ui.ComboBox({"ID": "BatchBin", "Weight": 0.75}),
                 ui.Button({"ID": "BatchRefresh", "Text": "Refresh", "Weight": 0.25}),
             ]),
-            ui.Label({"ID": "BatchCount", "Text": "0 stills found", "Weight": 0}),
+            ui.Label({
+                "ID": "BatchCount",
+                "Text": "0 stills found",
+                "Weight": 0,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Mode", "Weight": 0.3}),
+            _plain_label(ui, "Mode", Weight=0.3),
             ui.ComboBox({"ID": "BatchMode", "Weight": 0.7}),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Camera Move", "Weight": 0.3}),
+            _plain_label(ui, "Camera Move", Weight=0.3),
             ui.ComboBox({"ID": "BatchMove", "Weight": 0.7}),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Effect Preset", "Weight": 0.3}),
+            _plain_label(ui, "Effect Preset", Weight=0.3),
             ui.ComboBox({"ID": "BatchEffect", "Weight": 0.7}),
         ]),
         ui.LineEdit({"ID": "BatchPrompt", "PlaceholderText": "Optional custom prompt", "Weight": 0}),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"ID": "BatchDurationLabel", "Text": duration_field_label(), "Weight": 0.35}),
+            ui.Label({
+                "ID": "BatchDurationLabel",
+                "Text": duration_field_label(),
+                "Weight": 0.35,
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
             _duration_widget_element(ui, duration_kind, widget_id="BatchDuration"),
             ui.ComboBox({"ID": "BatchResolution", "Weight": 0.25}),
         ]),
         ui.HGroup({"Weight": 0}, [
-            ui.Label({"Text": "Output Bin", "Weight": 0.3}),
+            _plain_label(ui, "Output Bin", Weight=0.3),
             ui.LineEdit({"ID": "BatchOutputBin", "Text": "CineMotion", "Weight": 0.7}),
         ]),
-        ui.Label({"ID": "BatchOverall", "Text": "0 / 0", "Weight": 0}),
-        ui.Label({"ID": "BatchStatus", "Text": progress_status_label("Idle", 0, 0), "Weight": 0}),
+        ui.Label({"ID": "BatchOverall", "Text": "0 / 0", "Weight": 0, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+        ui.Label({
+            "ID": "BatchStatus",
+            "Text": progress_status_label("Idle", 0, 0),
+            "Weight": 0,
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }),
         styled_progress_elements(ui, "Batch"),
-        ui.TextEdit({"ID": "BatchResults", "ReadOnly": True, "Weight": 1}),
+        ui.TextEdit({"ID": "BatchResults", "ReadOnly": True, "Weight": 0, "MinimumSize": [0, 72]}),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "BatchGenerate", "Text": "Generate Batch", "StyleSheet": ACCENT_BUTTON}),
             ui.Button({"ID": "BatchCancel", "Text": "Cancel", "Enabled": False}),
@@ -949,31 +1143,41 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
         ui.Label({
             "Text": "CineMotion  ·  Resolve camera moves, AI effects, and batch stills",
             "Weight": 0,
-            "StyleSheet": "color: #f0f0f0; font-size: 13px;",
+            "StyleSheet": "background: transparent; border: none; padding: 0; color: #f0f0f0; font-size: 13px;",
         }),
     ]
     if callable(tab_factory) and callable(stack_factory):
-        children.append(tab_factory({"ID": "Tabs", "Weight": 0}))
-        children.append(stack_factory({"ID": "Stack", "Weight": 1}, pages))
+        children.append(tab_factory({
+            "ID": "Tabs",
+            "Weight": 0,
+            "Expanding": True,
+            "Events": {"CurrentChanged": True},
+        }))
+        children.append(stack_factory({"ID": "Stack", "Weight": 0}, pages))
     else:
         children.extend(pages)
     children.extend([
         ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Advanced"),
             ui.HGroup({"Weight": 0}, [
-                ui.Label({"Text": "Model", "Weight": 0.18}),
+                _plain_label(ui, "Model", Weight=0.18),
                 ui.ComboBox({"ID": "Model", "Weight": 0.34}),
-                ui.Label({"Text": "Mode", "Weight": 0.14}),
+                _plain_label(ui, "Mode", Weight=0.14),
                 ui.ComboBox({"ID": "Mode", "Weight": 0.16}),
-                ui.Label({"Text": "Resolution", "Weight": 0.18}),
+                _plain_label(ui, "Resolution", Weight=0.18),
                 ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
             ]),
         ]),
-        ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 0.35}),
+        ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]}),
         ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
     ])
     return [
-        ui.VGroup({"ID": "Root", "Spacing": 8, "StyleSheet": WINDOW_STYLESHEET}, children),
+        ui.VGroup({
+            "ID": "Root",
+            "Spacing": 8,
+            "MinimumSize": list(WINDOW_MIN_SIZE),
+            "StyleSheet": WINDOW_STYLESHEET,
+        }, children),
     ]
 
 
@@ -983,15 +1187,11 @@ def create_main_window(dispatcher, ui):
     for duration_kind in duration_widget_candidates(ui):
         try:
             window = dispatcher.AddWindow(
-                {
-                    "ID": "CineMotionWin",
-                    "WindowTitle": "CineMotion for Resolve",
-                    "Geometry": [140, 70, 760, 920],
-                    "StyleSheet": WINDOW_STYLESHEET,
-                },
+                window_creation_attrs(),
                 build_main_layout(ui, PROGRESS_KIND_STYLED, duration_kind),
             )
             window._cinemotion_duration_kind = duration_kind
+            apply_window_layout(window)
             return window, PROGRESS_KIND_STYLED
         except Exception as error:
             last_error = error
@@ -1095,16 +1295,17 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
     items = window.GetItems()
     tabs = _item(items, "Tabs")
+    tab_labels = [tab_bar_label(label) for label in TAB_LABELS]
     if tabs is not None:
         add_tab = getattr(tabs, "AddTab", None)
         if callable(add_tab):
-            for label in TAB_LABELS:
+            for label in tab_labels:
                 try:
                     add_tab(label)
                 except Exception:
                     pass
         else:
-            _fill_combo(tabs, TAB_LABELS)
+            _fill_combo(tabs, tab_labels)
 
     _fill_combo(_item(items, "Move"), camera_ids, "dolly-forward")
     _fill_combo(_item(items, "BatchMove"), camera_ids, "dolly-forward")
@@ -1178,8 +1379,21 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         except Exception:
             pass
 
+    def set_preview_panel_visible(visible=None):
+        if visible is None:
+            visible = bool(state.get("previewing")) or bool(
+                getattr(_item(items, "PreviewCheck"), "Checked", False)
+            )
+        set_widget_hidden(_item(items, "PreviewPanel"), not visible)
+
     def set_tab(index):
-        state["tab"] = int(index)
+        try:
+            index = int(index)
+        except (TypeError, ValueError):
+            index = 0
+        if index not in (0, 1, 2):
+            index = 0
+        state["tab"] = index
         stack = _item(items, "Stack")
         if stack is not None:
             try:
@@ -1191,7 +1405,17 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     pass
         persist()
 
+    tabs_widget = _item(items, "Tabs")
+    if tabs_widget is not None:
+        try:
+            tabs_widget.CurrentIndex = int(state["tab"])
+        except Exception:
+            try:
+                tabs_widget["CurrentIndex"] = int(state["tab"])
+            except Exception:
+                pass
     set_tab(state["tab"])
+    set_preview_panel_visible()
 
     def log(message):
         append_log_line(_item(items, "Log"), message)
@@ -1258,6 +1482,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_enabled(_item(items, "ApprovePreview"), preview_ready)
         set_widget_enabled(_item(items, "RegeneratePreview"), preview_ready)
         set_widget_enabled(_item(items, "CancelPreview"), preview_ready)
+        set_preview_panel_visible()
 
     def update_thumbs():
         set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
@@ -1891,10 +2116,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
     def on_tab_changed(_event=None):
         tabs_widget = _item(items, "Tabs")
-        index = getattr(tabs_widget, "CurrentIndex", None)
-        # Resolve 21.2 can return an offset CurrentIndex; prefer event index when present.
-        if isinstance(_event, dict) and _event.get("Index") is not None:
-            index = _event.get("Index")
+        index = None
+        # Prefer the TabBar event index. Resolve 21.2 stack index reads can be offset.
+        if isinstance(_event, dict):
+            if _event.get("Index") is not None:
+                index = _event.get("Index")
+            elif _event.get("index") is not None:
+                index = _event.get("index")
+        if index is None:
+            index = getattr(tabs_widget, "CurrentIndex", None)
         if index is None:
             index = state["tab"]
         try:
@@ -1987,17 +2217,37 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             getattr(window.On, button_id).Clicked = handler
         except Exception:
             pass
+    def bind_tab_handler():
+        tabs_on = getattr(window.On, "Tabs", None)
+        if tabs_on is None:
+            return
+        # Fusion TabBar fires CurrentChanged; ComboBox fallback uses CurrentIndexChanged.
+        for event_name in ("CurrentChanged", "CurrentIndexChanged", "TabBarClicked"):
+            try:
+                setattr(tabs_on, event_name, on_tab_changed)
+            except Exception:
+                try:
+                    tabs_on[event_name] = on_tab_changed
+                except Exception:
+                    pass
+
+    bind_tab_handler()
     try:
-        window.On.Tabs.CurrentIndexChanged = on_tab_changed
         window.On.EffectPreset.CurrentIndexChanged = lambda _e=None: sync_effect_controls()
         window.On.Model.CurrentIndexChanged = on_model_changed
         window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
+        window.On.PreviewCheck.Clicked = lambda _e=None: set_preview_panel_visible()
     except Exception:
         pass
 
     refresh_bins()
     refresh_source()
     sync_effect_controls()
+    apply_window_layout(window)
     window.Show()
+    apply_window_layout(window)
+    configure_duration_widget(items, model, duration_kind, "Duration", "DurationLabel")
+    configure_duration_widget(items, model, duration_kind, "EffectsDuration", "EffectsDurationLabel")
+    configure_duration_widget(items, model, duration_kind, "BatchDuration", "BatchDurationLabel")
     dispatcher.RunLoop()
     window.Hide()
