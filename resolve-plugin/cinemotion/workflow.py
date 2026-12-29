@@ -12,7 +12,8 @@ from .prompts import (
 TAB_CAMERA = 0
 TAB_EFFECTS = 1
 TAB_BATCH = 2
-TAB_LABELS = ("Camera Motion", "AI Effects & Transitions", "Batch Bin")
+TAB_RAMPS = 3
+TAB_LABELS = ("Camera Motion", "AI Effects & Transitions", "Batch Bin", "Speed Ramps")
 
 WORKFLOW_IMAGE_MOVE_EFFECT = "Image → Camera Move → AI Effect"
 WORKFLOW_VIDEO_EFFECT = "Video Clip → AI Effect"

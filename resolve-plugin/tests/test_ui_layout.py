@@ -34,6 +34,7 @@ from cinemotion.ui import (
 from cinemotion.workflow import thumbnail_html
 from cinemotion.workflow import (
     TAB_LABELS,
+    TAB_RAMPS,
     WORKFLOW_IMAGE_MOVE_EFFECT,
     WORKFLOW_STATIC_EFFECT,
     WORKFLOW_VIDEO_EFFECT,
@@ -160,6 +161,19 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("OutThumb", ids)
         self.assertIn(IMAGE_SOURCE_PLACEHOLDER, labels)
         self.assertIn(CAMERA_SOURCE_PLACEHOLDER, labels)
+
+    def test_speed_ramps_tab_controls_and_wiring(self):
+        layout = build_main_layout(FakeUI())
+        ids = _collect_ids(layout)
+        source = inspect.getsource(run_ui)
+        self.assertEqual(TAB_LABELS[TAB_RAMPS], "Speed Ramps")
+        self.assertEqual(len(TAB_LABELS), 4)
+        for widget_id in ("RampsPage", "RampCut", "RampList", "RampStatus"):
+            self.assertIn(widget_id, ids)
+        for button_id in ("RampCheck", "RampAdd", "RampClear", "RampApply", "RampClose"):
+            self.assertIn(button_id, ids)
+            self.assertIn(f'("{button_id}", ', source)
+        self.assertNotIn("(0, 1, 2)", source)
 
     def test_run_ui_tracks_tab_index_in_python_state(self):
         source = inspect.getsource(run_ui)

@@ -54,7 +54,7 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 
 ## UI notes
 
-- The window uses a Resolve-dark three-tab layout: **Camera Motion**, **AI Effects & Transitions**, and **Batch Bin**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. TabBar changes are handled with Fusion's `CurrentChanged` event (`Events: {CurrentChanged: true}`), and the active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`. The TabBar label escapes `&` as `&&` so Qt does not treat it as a mnemonic.
+- The window uses a Resolve-dark four-tab layout: **Camera Motion**, **AI Effects & Transitions**, **Batch Bin**, and **Speed Ramps**. Tab pages live in a `ui:Stack` so unused controls are not left on screen. TabBar changes are handled with Fusion's `CurrentChanged` event (`Events: {CurrentChanged: true}`), and the active tab index is tracked in Python because Resolve 21.2 can report an offset `Stack.CurrentIndex`. The TabBar label escapes `&` as `&&` so Qt does not treat it as a mnemonic.
 - The window opens at 820×780 with a minimum size of 780×700. After `Show()`, the plugin calls `Resize` and `RecalcLayout` so Resolve 21.2 on macOS does not clip the tabs, Close button, or Resolution dropdown.
 - Camera Move and Duration sit on the left beside their labels. Duration uses a compact 2-digit LineEdit with no `s` suffix and a visible default of `3`. Camera Move stays enabled for **Image → Camera Move → AI Effect** and Batch Camera Motion / Image → Camera Move modes, and is greyed out with a dimmed label for **Video Clip → AI Effect** and **Static Image → AI Effect**.
 - **Refresh** is workflow-aware. On **Camera Motion**, Refresh and Generate read the selected Media Pool still or source clip only. A selected photo is used as-is; a selected video clip exports the Source Viewer `I` mark frame, or frame 0, with `MediaPoolItem.ExportFrame`. Camera Motion never falls back to the timeline clip or playhead. The Source card shows a confirmation thumbnail of that image. On **Image → Camera Move → AI Effect** and **Static Image → AI Effect**, Refresh checks the selected Media Pool still first so a timeline video cannot hijack a photo, then a still under the playhead, then the current timeline frame. On **Video Clip → AI Effect**, it reads Source Viewer `I`/`O` marks on the selected Media Pool clip (`MediaPoolItem.GetMarkInOut()`), then Timeline `I`/`O` marks, then any marked video clip in the current Media Pool folder (then other project bins), then an unmarked selected Media Pool video, then a video clip under the playhead. A still photo is never used as the video source. Switching the Workflow dropdown between an image workflow and **Video Clip → AI Effect** refreshes the Source card so a still cannot linger in video mode. Duration syncs to the In-to-Out span. If the Media Pool clip has no marks yet, the Source card notes `Using full clip (mark I/O in Source Viewer and click Refresh to trim)`. Frames are grabbed with Resolve 21.2 `ExportFrame` when available, with `ExportCurrentFrameAsStill` as the older-Resolve fallback. Grabbed stills use unique filenames.
@@ -72,9 +72,15 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 - Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.
 - Before import, the plugin remuxes Kling MP4s to video-only with `ffmpeg` so Resolve does not try to decode Kling's empty or malformed AAC track. If `ffmpeg` is missing, the original file is imported and a warning is written to the Log.
 
-## Speed-ramp engine
+## Speed ramps
 
-`cinemotion/speed_ramp.py` adds eased "whip" ramps across a cut. It has no button in the plugin window yet.
+The **Speed Ramps** tab adds eased "whip" ramps across a cut, on the Cut or Edit page.
+
+1. Park the playhead near a cut and click **Use Nearest Cut**. The tab shows both clips, how fast each ramp gets, and a warning when a clip is short on footage.
+2. Click **Apply Whips**. To do several cuts at once, click **Add to List** at each cut first.
+3. The whips go into a new timeline, and the original is kept.
+
+The engine is `cinemotion/speed_ramp.py`, and `cinemotion/ramp_panel.py` holds the tab's state.
 
 - `SpeedRamper(bridge).nearest_cut()` finds the straight cut closest to the playhead, on the Cut or Edit page. `plan(cut)` checks both clips and warns when there is too little spare footage. `apply([plan, ...])` adds one or more whips.
 - Each run creates one new timeline named `<timeline> whip` and never changes the original. The ramps are native Resolve keyframes with ease handles on the Retime Speed curve.
