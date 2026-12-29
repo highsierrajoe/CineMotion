@@ -24,6 +24,7 @@ class RampPanelTests(unittest.TestCase):
         self.timeline = FakeTimeline("Edit", self.items)
         self.app = FakeApp(self.timeline)
         self.panel = RampPanel(lambda: ResolveBridge(self.app))
+        self.panel.in_place = False
 
     def park(self, seconds):
         self.timeline.timecode = f"01:00:{seconds:02d}:00"
@@ -127,7 +128,7 @@ class RampPanelTests(unittest.TestCase):
         self.panel.settings = settings_from_values([2, 0, 0, 0])
         text = self.panel.check()
         self.assertIn("up to about 975%", text)
-        self.assertIn("Click Redo Last Whip", text)
+        self.assertIn("Click Redo Whip", text)
         self.app.current.timecode = "01:00:06:00"
         self.assertNotIn("Redo", self.panel.check())
 

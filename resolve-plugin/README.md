@@ -78,7 +78,12 @@ The **Speed Ramps** tab adds eased "whip" ramps across a cut, on the Cut or Edit
 
 1. Park the playhead near a cut and click **Use Nearest Cut**. The tab shows both clips, how fast each ramp gets, and a warning when a clip is short on footage.
 2. Click **Apply Whips**. To do several cuts at once, click **Add to List** at each cut first.
-3. The whips go into a new timeline, and the original is kept.
+3. Each whip replaces its two clips on the open timeline as one compound clip. Nothing else moves. The untouched timeline is copied once to the **Whip Backups** bin.
+4. To see or adjust the speed handles, go to the Edit page, select the whip and choose **Clip > Decompose in Place**. That gives two normal clips with their ramps.
+
+If the clips have linked audio, it stays where it is but is no longer linked. Undo links it again.
+
+Turn off **Keep on this timeline** to put the whips in a new timeline instead. Use that when a clip touches a transition, because a whip on the open timeline would lose it.
 
 **Adjust** changes each side of the whip by whole frames, on top of the default ramp (0):
 
@@ -87,12 +92,17 @@ The **Speed Ramps** tab adds eased "whip" ramps across a cut, on the Cut or Edit
 
 The tab shows the resulting speeds and says when a clip has no room for the full amount. Settings are remembered, and each cut on the list keeps its own.
 
-**Redo Last Whip** rebuilds the last whip timeline from the original with the current settings, changing the whip nearest the playhead. It replaces the last timeline only if nothing in it has changed since; otherwise both are kept.
+**Redo Whip** rebuilds the whip nearest the playhead with the current settings. It asks for a second click if you changed the whip after it was added, and it works only until CineMotion is closed.
+
+To remove a whip, use Resolve's own undo (Command-Z, a few times), or go back to the backup timeline.
+
+For whips in a new timeline, **Redo Whip** rebuilds that timeline. It replaces the last one only if nothing in it has changed since; otherwise both are kept.
 
 The engine is `cinemotion/speed_ramp.py`, and `cinemotion/ramp_panel.py` holds the tab's state.
 
 - `SpeedRamper(bridge).nearest_cut()` finds the straight cut closest to the playhead, on the Cut or Edit page. `plan(cut)` checks both clips and warns when there is too little spare footage. `apply([plan, ...])` adds one or more whips.
-- Each run creates one new timeline named `<timeline> whip` and never changes the original. The ramps are native Resolve keyframes with ease handles on the Retime Speed curve.
+- `InPlaceRamper` in `cinemotion/ramp_in_place.py` builds the whip on a temporary timeline, makes it a compound clip and places that on the open timeline. If any step fails, the original clips are put back.
+- `SpeedRamper.apply` is the new-timeline mode: it creates one timeline named `<timeline> whip` and never changes the original. The ramps are native Resolve keyframes with ease handles on the Retime Speed curve.
 - Clips need to match the timeline frame rate and have no speed change yet. Use clips of 5 seconds or more for a full-strength whip.
 - Resolve's API cannot set speed keyframes, so the engine edits the curves in an exported DRT and imports it. That format is undocumented. The new timeline is checked, and removed again if its layout differs or the ease is missing.
 - Resolve can add a second copy of the music to the Media Pool on import. The new timeline plays that copy, so deleting it silences the music. The result lists it as a warning.

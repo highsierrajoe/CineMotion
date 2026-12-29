@@ -178,7 +178,7 @@ class LayoutTests(unittest.TestCase):
         for field in RAMP_FIELDS:
             for widget_id in (field, f"{field}Down", f"{field}Up"):
                 self.assertIn(widget_id, ids)
-        for button_id in ("RampRedo", "RampReset"):
+        for button_id in ("RampRedo", "RampReset", "RampInPlace"):
             self.assertIn(button_id, ids)
             self.assertIn(f'("{button_id}", ', source)
 

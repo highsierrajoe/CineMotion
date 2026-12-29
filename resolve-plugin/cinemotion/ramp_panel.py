@@ -6,7 +6,8 @@ import re
 from dataclasses import dataclass
 
 from .resolve_bridge import _call, frames_to_timecode
-from .speed_ramp import Adjust, SpeedRampError, SpeedRamper, WhipSettings
+from .ramp_in_place import BACKUP_BIN, InPlaceRamper
+from .speed_ramp import Adjust, SpeedRampError, WhipSettings
 
 RAMP_PLACEHOLDER = "Park the playhead near a cut, then click Use Nearest Cut."
 RAMP_LIST_PLACEHOLDER = "No cuts listed. Apply Whips uses the cut nearest the playhead."
@@ -65,10 +66,13 @@ class RampPanel:
         self._cuts = []
         self._shown = None
         self._last = None
+        self._runs = []
+        self._confirmed = None
+        self.in_place = True
         self.settings = WhipSettings()
 
     def _ramper(self):
-        return SpeedRamper(self._open_bridge())
+        return InPlaceRamper(self._open_bridge())
 
     @staticmethod
     def _key(cut):
@@ -101,13 +105,15 @@ class RampPanel:
         return notes
 
     def _describe(self, ramper, timeline, plan):
+        return "\n".join([self._label(ramper, timeline, plan.cut), *self._details(plan)])
+
+    def _details(self, plan):
         out, into = plan.out_curve, plan.in_curve
         lines = [
-            self._label(ramper, timeline, plan.cut),
             f"First clip: up to about {out.percent}%, {out.ease}-frame ease.  "
             f"Second clip: from about {into.percent}%, {into.ease}-frame ease.",
         ]
-        return "\n".join(lines + self._limits(plan) + [f"Warning: {warning}" for warning in plan.warnings])
+        return lines + self._limits(plan) + [f"Warning: {warning}" for warning in plan.warnings]
 
     def _nearest(self):
         ramper = self._ramper()
@@ -115,6 +121,8 @@ class RampPanel:
         self._drop_other_timeline(timeline)
         cut = ramper.nearest_cut(timeline)
         try:
+            if self.in_place:
+                ramper.check_cut(cut, timeline)
             return ramper, timeline, ramper.plan(cut, timeline, self.settings)
         except SpeedRampError as error:
             raise SpeedRampError(f"{self._label(ramper, timeline, cut)}\n{error}") from error
@@ -139,11 +147,46 @@ class RampPanel:
             if saved.key == nearest:
                 again = ListedCut(saved.key, saved.label, saved.clips, self.settings)
                 plan = self._replan(ramper, original, [again])[0]
-                return f"{self._describe(ramper, original, plan)}\nClick Redo Last Whip to use these settings."
+                return f"{self._describe(ramper, original, plan)}\nClick Redo Whip to use these settings."
         return None
 
+    def _nearest_placed(self, ramper, timeline):
+        """The whip on this timeline nearest the playhead: (run, whip) or None.
+
+        Whips the user has undone are skipped, and the newest wins at the same cut.
+        """
+        placed = [
+            (run, whip)
+            for run in reversed(self._runs) if run.timeline_id == timeline.GetUniqueId()
+            for whip in run.whips if ramper.present(timeline, whip)
+        ]
+        if not placed:
+            return None
+        playhead = ramper.bridge.playhead_frame(timeline)
+        return min(placed, key=lambda pair: abs(pair[1].cut - playhead))
+
+    def _placed_label(self, timeline, run, whip):
+        start_timecode = _call(timeline, "GetStartTimecode") or "01:00:00:00"
+        timecode = frames_to_timecode(whip.cut - int(timeline.GetStartFrame()), run.fps, start_timecode)
+        return f"{timecode}  {whip.clips[0][0]} → {whip.clips[1][0]}"
+
+    def _preview_placed(self):
+        """Describe the whip under the playhead with the current settings."""
+        ramper = self._ramper()
+        timeline = ramper.timeline()
+        nearest = self._nearest_placed(ramper, timeline)
+        if not nearest:
+            return None
+        run, whip = nearest
+        playhead = ramper.bridge.playhead_frame(timeline)
+        if not whip.start <= playhead <= whip.start + whip.length:
+            return None
+        plan = ramper.replan(run, whip, self.settings)
+        text = "\n".join([self._placed_label(timeline, run, whip), *self._details(plan)])
+        return f"{text}\nClick Redo Whip to use these settings."
+
     def check(self):
-        preview = self._preview_redo()
+        preview = self._preview_placed() or self._preview_redo()
         if preview:
             return preview
         ramper, timeline, plan = self._nearest()
@@ -216,22 +259,74 @@ class RampPanel:
                 return False, f"{text}\nClick Apply Whips again to use the softer ramp."
             plans = [plan]
             cuts = [ListedCut(key, self._label(ramper, timeline, plan.cut), self._clips(plan), self.settings)]
+        if self.in_place:
+            return True, self._apply_in_place(ramper, plans)
         result = ramper.apply(plans)
         self._remember(ramper, timeline, result, cuts)
         count = "1 whip" if len(plans) == 1 else f"{len(plans)} whips"
         lines = [f"Added {count} in a new timeline: {result.name}", f"Your original is unchanged: {result.original_name}"]
         return True, "\n".join(lines + [f"Note: {warning}" for warning in result.warnings])
 
+    def _apply_in_place(self, ramper, plans):
+        run = ramper.apply_in_place(plans)
+        self._runs.append(run)
+        self._cuts, self._shown = [], None
+        count = "1 whip" if len(plans) == 1 else f"{len(plans)} whips"
+        lines = [
+            f"Added {count} to {run.name}.",
+            "To adjust handles: Edit page, select the whip, then Clip > Decompose in Place.",
+            f"Backup: {run.backup}, in the {BACKUP_BIN} bin.",
+        ]
+        if run.unlinked:
+            lines.append("The clips' audio stayed in place but is no longer linked to them.")
+        return "\n".join(lines)
+
+    def _confirm(self, ramper, timeline, whip):
+        """Ask for a second click before replacing something the user changed."""
+        key = (whip.start, len(whip.placed))
+        if ramper.changed(timeline, whip) and self._confirmed != key:
+            self._confirmed = key
+            return False
+        self._confirmed = None
+        return True
+
+    def _tidy(self):
+        for run in [run for run in self._runs if not run.whips]:
+            InPlaceRamper.forget(run)
+            self._runs.remove(run)
+
+    def close(self):
+        """Drop the saved timelines used by Redo."""
+        for run in self._runs:
+            InPlaceRamper.forget(run)
+        self._runs = []
+
     def redo(self):
-        """Rebuild the last timeline with new settings for the nearest whip."""
+        """Rebuild the nearest whip with the current settings."""
         ramper = self._ramper()
+        timeline = ramper.timeline()
+        nearest = self._nearest_placed(ramper, timeline)
+        if nearest:
+            run, whip = nearest
+            label = self._placed_label(timeline, run, whip)
+            if not self._confirm(ramper, timeline, whip):
+                return f"{label}\nYou changed this whip. Click Redo Whip again to replace it, including your changes."
+            try:
+                plan = ramper.redo_in_place(run, whip, self.settings)
+            finally:
+                self._tidy()
+            return "\n".join([f"Redid {label}", *self._details(plan)])
+        return self._redo_timeline(ramper)
+
+    def _redo_timeline(self, ramper):
+        """Rebuild the last whip timeline with new settings for its nearest whip."""
         last = self._last
         previous = ramper.timeline_by_id(last.created_id) if last else None
         original = ramper.timeline_by_id(last.original_id) if last else None
         if not previous or not original:
             raise SpeedRampError("There is no whip to redo yet. Click Apply Whips first")
         if ramper.timeline().GetUniqueId() != last.created_id:
-            raise SpeedRampError(f"Open {previous.GetName()} first, then click Redo Last Whip")
+            raise SpeedRampError(f"Open {previous.GetName()} first, then click Redo Whip")
         view = ramper.view()
         playhead = ramper.bridge.playhead_frame(previous)
         chosen = min(last.cuts, key=lambda saved: abs(saved.key[1] - playhead))

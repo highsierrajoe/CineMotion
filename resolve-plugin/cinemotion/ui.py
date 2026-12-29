@@ -1519,15 +1519,16 @@ def build_ramps_page(ui):
         ]),
         ui.Label({
             "ID": "RampStatus",
-            "Text": "Whips go into a new timeline. Your original is kept.",
+            "Text": "Your timeline is backed up before its first whip.",
             "WordWrap": True,
             "Weight": 0,
             "MinimumSize": [0, 64],
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
+        ui.CheckBox({"ID": "RampInPlace", "Text": "Keep on this timeline (off: put whips in a new timeline)", "Checked": True, "Weight": 0}),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
-            ui.Button({"ID": "RampRedo", "Text": "Redo Last Whip"}),
+            ui.Button({"ID": "RampRedo", "Text": "Redo Whip"}),
             ui.Button({"ID": "RampClose", "Text": "Close"}),
         ]),
     ])
@@ -1770,6 +1771,9 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "ramp": list(prefs.get("ramp") or [0, 0, 0, 0]),
     }
 
+    def ramp_in_place():
+        return bool(getattr(_item(items, "RampInPlace"), "Checked", True))
+
     def persist():
         try:
             save_prefs({
@@ -1782,6 +1786,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 "output_bin": _line_text(_item(items, "BatchOutputBin"), "CineMotion"),
                 "tab": state["tab"],
                 "ramp": list(state["ramp"]),
+                "ramp_in_place": ramp_in_place(),
             })
         except Exception:
             pass
@@ -2673,6 +2678,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             state["stop"].set()
         persist()
         finish_run()
+        ramp_panel.close()
         dispatcher.ExitLoop()
 
     def on_tab_changed(_event=None):
@@ -2705,11 +2711,14 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             ramp_check()
 
     ramp_panel = RampPanel(lambda: ResolveBridge(resolve))
+    if _item(items, "RampInPlace") is not None:
+        items["RampInPlace"].Checked = bool(prefs.get("ramp_in_place", True))
 
     def ramp_action(action, target="RampCut"):
         if state["running"]:
             set_widget_text(_item(items, target), "Wait for the current generation to finish.")
             return
+        ramp_panel.in_place = ramp_in_place()
         try:
             message = action()
         except ResolveBridgeError as error:
@@ -2769,6 +2778,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ramp_typed()
         ramp_action(run, target="RampStatus")
 
+    def ramp_mode(_event=None):
+        persist()
+        ramp_action(ramp_panel.check)
+
     def ramp_apply(_event=None):
         ramp_typed()
 
@@ -2823,6 +2836,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("RampClear", ramp_clear),
         ("RampApply", ramp_apply),
         ("RampRedo", ramp_redo),
+        ("RampInPlace", ramp_mode),
         ("RampReset", ramp_reset),
         *((f"{field}Down", ramp_step(index, -1)) for index, field in enumerate(RAMP_FIELDS)),
         *((f"{field}Up", ramp_step(index, 1)) for index, field in enumerate(RAMP_FIELDS)),
