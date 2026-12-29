@@ -36,6 +36,8 @@ class PlacedWhip:
     start: int
     clips: tuple
     name: str
+    infos: tuple
+    settings: object
     compound_id: str = ""
     look: str = ""
 
@@ -53,6 +55,7 @@ class InPlaceRun:
     timeline_id: str
     name: str
     source: str
+    fps: float
     whips: list
     backup: str
     layout: list = field(default_factory=list)
@@ -304,12 +307,14 @@ class InPlaceRamper(SpeedRamper):
                 plan.out_clip.start,
                 tuple((clip.name, clip.start, clip.length) for clip in (plan.out_clip, plan.in_clip)),
                 f"Whip {plan.out_clip.name}",
+                (plan.out_clip, plan.in_clip),
+                plan.settings,
             )
             for plan in plans
         ]
         session = tempfile.mkdtemp(prefix="cinemotion-whip-")
         source = os.path.join(session, "source.drt")
-        run = InPlaceRun(timeline.GetUniqueId(), timeline.GetName(), source, whips, "")
+        run = InPlaceRun(timeline.GetUniqueId(), timeline.GetName(), source, fps, whips, "")
         run.layout = layout
         try:
             self._export(timeline, source)
@@ -361,6 +366,9 @@ class InPlaceRamper(SpeedRamper):
 
     # --- Redo and undo ----------------------------------------------------
 
+    def present(self, timeline, whip):
+        return bool(self._placed_items(timeline, whip))
+
     def changed(self, timeline, whip):
         """True when the user has altered a whip since it was placed."""
         if not self._placed_items(timeline, whip):
@@ -373,45 +381,48 @@ class InPlaceRamper(SpeedRamper):
             raise SpeedRampError(f"Open {run.name} first")
         return timeline
 
-    def redo_in_place(self, run, whip, plan_settings):
+    def replan(self, run, whip, settings):
+        """Work out new ramps for a placed whip from its original clips."""
+        return self.plan_clips(None, *whip.infos, run.fps, settings)
+
+    def redo_in_place(self, run, whip, settings):
         """Rebuild one whip with new settings."""
         timeline = self._open_run(run)
+        plan = self.replan(run, whip, settings)
         view = self.view()
-        fps = self.timeline_fps(timeline)
-        temporary, extra = self._import_temporary(run.source, run.layout)
+        old = self._media_of(whip)
         try:
-            cut = next(
-                cut for cut in self.cuts(temporary) if (cut.track, cut.frame) == (whip.track, whip.cut)
-            )
-            plan = self.plan(cut, temporary, plan_settings)
-        finally:
+            built = self.build(run.source, run.layout, self._curves([plan]), [whip], run.fps)
             self._make_current(timeline)
-            self.remove(temporary, extra)
-        try:
-            built = self.build(run.source, run.layout, self._curves([plan]), [whip], fps)
-            self._make_current(timeline)
-            old = self._media_of(timeline, whip)
-            self._replace(timeline, run, [(whip, built[0])])
-            self._drop_unused(old)
+            try:
+                self._replace(timeline, run, [(whip, built[0])])
+            except Exception:
+                # The originals are back, so this whip is no longer there.
+                run.whips.remove(whip)
+                raise
+            finally:
+                self._drop_unused(old + [built[0][0]])
+            whip.settings = settings
         finally:
             self.show(timeline, view)
         return plan
 
-    def undo_in_place(self, run):
-        """Put back the original clips of every whip in the run."""
+    def undo_in_place(self, run, whip):
+        """Put back the original clips of one whip."""
         timeline = self._open_run(run)
-        for whip in run.whips:
-            self.changed(timeline, whip)
+        self.changed(timeline, whip)
         view = self.view()
-        old = [media for whip in run.whips for media in self._media_of(timeline, whip)]
+        old = self._media_of(whip)
         try:
-            self.restore_originals(timeline, run, run.whips)
-            self._drop_unused(old)
+            self.restore_originals(timeline, run, [whip])
+        except SpeedRampError as error:
+            raise SpeedRampError(f"{error}. Your backup is {run.backup}") from error
         finally:
+            self._drop_unused(old)
             self.show(timeline, view)
-        self.forget(run)
+        run.whips.remove(whip)
 
-    def _media_of(self, timeline, whip):
+    def _media_of(self, whip):
         return [
             clip for clip in _call(self._bin(WHIP_BIN), "GetClipList") or []
             if _call(clip, "GetUniqueId") == whip.compound_id

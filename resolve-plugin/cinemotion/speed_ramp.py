@@ -434,6 +434,10 @@ class SpeedRamper:
         """Check both clips and work out their ramps without changing anything."""
         fps = self.timeline_fps(timeline or self.timeline())
         out_clip, in_clip = self.clip_info(cut.outgoing, fps), self.clip_info(cut.incoming, fps)
+        return self.plan_clips(cut, out_clip, in_clip, fps, settings)
+
+    @staticmethod
+    def plan_clips(cut, out_clip, in_clip, fps, settings=WhipSettings()):
         return WhipPlan(
             cut,
             out_clip,
