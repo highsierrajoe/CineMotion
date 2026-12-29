@@ -63,6 +63,15 @@ def source_is_still(source):
     return bool(source.get("still") or source.get("type") == "still")
 
 
+TIMELINE_SOURCE_KINDS = {"timeline-clip", "timeline-frame", "timeline-marks"}
+
+
+def source_is_timeline(source):
+    if not source:
+        return False
+    return str(source.get("kind") or "") in TIMELINE_SOURCE_KINDS
+
+
 def normalize_effect_workflow(value):
     raw = str(value or "").strip()
     if raw in EFFECT_WORKFLOW_LABELS:

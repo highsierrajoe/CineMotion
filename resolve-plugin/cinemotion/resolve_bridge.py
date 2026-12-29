@@ -91,6 +91,21 @@ def video_mark_range(marks):
         return None
 
 
+def video_in_mark(marks):
+    """Return the Source Viewer I mark frame when it is set."""
+    if not isinstance(marks, dict):
+        return None
+    video = marks.get("video")
+    if not isinstance(video, dict):
+        video = marks if "in" in marks else {}
+    if video.get("in") in (None, ""):
+        return None
+    try:
+        return int(video["in"])
+    except (TypeError, ValueError):
+        return None
+
+
 def duration_seconds_from_frames(in_frame, out_frame, fps):
     fps = float(fps or 24) or 24.0
     frames = max(1, int(out_frame) - int(in_frame) + 1)
@@ -539,6 +554,52 @@ class ResolveBridge:
                 return frame_source
         raise ResolveBridgeError(
             "Select a photo in Media Pool and click Refresh, or click Browse..."
+        )
+
+    def camera_media_pool_source(self, clip):
+        """Return a Media Pool source whose start frame is the Source Viewer I mark or frame 0."""
+        source = self.media_pool_source(clip)
+        if not source:
+            return None
+        if source.get("still"):
+            return source
+        in_mark = video_in_mark(_call(clip, "GetMarkInOut") or {})
+        frame = in_mark if in_mark is not None else 0
+        source = dict(source)
+        source["kind"] = "media-pool-marks" if in_mark is not None else "media-pool"
+        source["in_frame"] = frame
+        source["out_frame"] = frame
+        source["duration"] = 1
+        source["marked"] = in_mark is not None
+        source["still"] = False
+        source["timeline"] = None
+        source["item"] = None
+        return source
+
+    def detect_camera_source(self):
+        """Detect the Camera Motion source from the Media Pool only; never from the timeline."""
+        selected = self.selected_media_clips()
+        still = None
+        video = None
+        for clip in selected:
+            if clip is None:
+                continue
+            if is_still_clip(clip):
+                if still is None:
+                    still = clip
+                continue
+            if video is None:
+                video = clip
+        if still is not None:
+            source = self.media_pool_source(still)
+            if source:
+                return source
+        if video is not None:
+            source = self.camera_media_pool_source(video)
+            if source:
+                return source
+        raise ResolveBridgeError(
+            "Select a photo or source clip in the Media Pool and click Refresh, or click Browse..."
         )
 
     def detect_video_source(self):
