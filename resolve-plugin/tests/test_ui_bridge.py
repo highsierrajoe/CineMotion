@@ -174,7 +174,9 @@ class UtilityScriptLaunchTests(unittest.TestCase):
         fusion = FakeFusion()
         self.assertIs(_get_resolve(app=resolve), resolve)
         self.assertIs(_get_fusion(app=fusion), fusion)
-        self.assertIsNone(_get_fusion(app=resolve))
+        # Without this, a running copy of Resolve on this machine is found instead.
+        with mock.patch("cinemotion.ui._load_script_module", return_value=None):
+            self.assertIsNone(_get_fusion(app=resolve))
 
     def test_builtins_injection_is_a_resolve_fusion_bmd_safety_net(self):
         import builtins
