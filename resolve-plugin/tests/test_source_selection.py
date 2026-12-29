@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from cinemotion.resolve_bridge import ResolveBridge, ResolveBridgeError
 from cinemotion.ui import (
+    CAMERA_SOURCE_PLACEHOLDER,
     IMAGE_SOURCE_PLACEHOLDER,
     VIDEO_SOURCE_PLACEHOLDER,
     request_image_file,
@@ -25,6 +26,7 @@ from cinemotion.workflow import (
     WORKFLOW_IMAGE_MOVE_EFFECT,
     WORKFLOW_STATIC_EFFECT,
     WORKFLOW_VIDEO_EFFECT,
+    source_is_timeline,
 )
 from test_in_out import MarkedMediaClip
 from test_resolve_bridge import FakeClip, FakeProject, FakeResolve
@@ -87,7 +89,7 @@ class SourceSelectionTests(unittest.TestCase):
         self.assertFalse(still_source_mode(TAB_EFFECTS, WORKFLOW_VIDEO_EFFECT))
         self.assertEqual(
             source_placeholder_text(TAB_CAMERA, WORKFLOW_VIDEO_EFFECT),
-            IMAGE_SOURCE_PLACEHOLDER,
+            CAMERA_SOURCE_PLACEHOLDER,
         )
         self.assertEqual(
             source_placeholder_text(TAB_EFFECTS, WORKFLOW_IMAGE_MOVE_EFFECT),
@@ -249,6 +251,73 @@ class SourceSelectionTests(unittest.TestCase):
         still_path = self._still_path("fallback.webp")
         picked = request_image_file(fusion=object(), fallback=lambda: still_path)
         self.assertEqual(picked, still_path)
+
+    def test_camera_source_uses_selected_media_pool_still(self):
+        still_path = self._still_path("camera-still.jpg")
+        still = StillClip(still_path)
+        video = ExportClip(100, 148, name="Living Room")
+        self.project.timeline.GetCurrentVideoItem = lambda: video
+        self.project.pool.selected = [still]
+        source = self.bridge.detect_camera_source()
+        self.assertTrue(source["still"])
+        self.assertEqual(source["kind"], "media-pool")
+        self.assertEqual(source["path"], still_path)
+        self.assertEqual(source["name"], "camera-still.jpg")
+        self.assertFalse(source_is_timeline(source))
+        frames = self.bridge.grab_source_frames(self.tmp.name, source)
+        self.assertEqual(frames["before"], still_path)
+
+    def test_camera_source_uses_selected_media_pool_video_i_mark_not_timeline(self):
+        timeline_clip = ExportClip(100, 148, name="Timeline Living Room")
+        self.project.timeline.GetCurrentVideoItem = lambda: timeline_clip
+        self.project.timeline.marks = {"video": {"in": 10, "out": 40}}
+        clip = MarkedMediaClip(
+            os.path.join(self.tmp.name, "source.mov"),
+            marks={"video": {"in": 12}, "audio": {}},
+            name="source.mov",
+        )
+        self.project.pool.selected = [clip]
+        source = self.bridge.detect_camera_source()
+        self.assertFalse(source["still"])
+        self.assertEqual(source["kind"], "media-pool-marks")
+        self.assertEqual(source["name"], "source.mov")
+        self.assertEqual(source["in_frame"], 12)
+        self.assertEqual(source["out_frame"], 12)
+        self.assertIsNone(source.get("timeline"))
+        self.assertIs(source.get("media"), clip)
+        self.assertFalse(source_is_timeline(source))
+        frames = self.bridge.grab_source_frames(self.tmp.name, source)
+        self.assertEqual(clip.exported, [12, 12])
+        self.assertTrue(os.path.exists(frames["before"]))
+        self.assertEqual(timeline_clip.exported, [])
+        self.assertIsNone(self.project.last_export)
+
+    def test_camera_source_uses_media_pool_video_frame_zero_when_unmarked(self):
+        clip = MarkedMediaClip(os.path.join(self.tmp.name, "plain.mov"), frames=49, name="plain.mov")
+        self.project.pool.selected = [clip]
+        source = self.bridge.detect_camera_source()
+        self.assertEqual(source["kind"], "media-pool")
+        self.assertEqual(source["in_frame"], 0)
+        self.assertEqual(source["out_frame"], 0)
+        frames = self.bridge.grab_source_frames(self.tmp.name, source)
+        self.assertEqual(clip.exported, [0, 0])
+        self.assertTrue(os.path.exists(frames["before"]))
+
+    def test_camera_source_raises_when_only_timeline_clip_exists(self):
+        self.project.pool.selected = []
+        video = ExportClip(100, 148, name="Living Room")
+        self.project.timeline.GetCurrentVideoItem = lambda: video
+        self.project.timeline.marks = {}
+        with self.assertRaises(ResolveBridgeError) as raised:
+            self.bridge.detect_camera_source()
+        self.assertEqual(
+            str(raised.exception),
+            "Select a photo or source clip in the Media Pool and click Refresh, or click Browse...",
+        )
+        self.assertIsNone(self.project.last_export)
+        source = inspect.getsource(run_ui)
+        self.assertIn("detect_camera_source()", source)
+        self.assertIn("source_is_timeline", source)
 
 
 if __name__ == "__main__":

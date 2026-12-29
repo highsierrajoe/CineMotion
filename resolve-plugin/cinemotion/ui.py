@@ -78,6 +78,7 @@ from .workflow import (
     plan_generation,
     preview_html,
     source_is_still,
+    source_is_timeline,
     thumbnail_html,
     video_progress_for_stage,
     video_stage_for_status,
@@ -410,8 +411,8 @@ DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
 PREVIEW_DEFAULT = False
-WINDOW_GEOMETRY = [120, 60, 820, 760]
-WINDOW_MIN_SIZE = [780, 680]
+WINDOW_GEOMETRY = [120, 60, 820, 780]
+WINDOW_MIN_SIZE = [780, 700]
 DURATION_SUFFIX = ""
 DURATION_LINE_MIN_SIZE = [52, 28]
 DURATION_LINE_MAX_SIZE = [58, 32]
@@ -471,7 +472,10 @@ QLabel:disabled { color: #666666; }
 """
 ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
 IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
+CAMERA_SOURCE_PLACEHOLDER = "Select a photo or source clip in the Media Pool and click Refresh, or click Browse..."
 VIDEO_SOURCE_PLACEHOLDER = "Mark I / O on a video clip in the Source Viewer (or Timeline) and click Refresh."
+CAMERA_THUMB_WIDTH = 180
+CAMERA_THUMB_HEIGHT = 101
 IMAGE_FILE_FILTER = "Images (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.heic)"
 STILL_FILE_TYPES = (
     ("JPEG", "*.jpg *.jpeg"),
@@ -1043,6 +1047,8 @@ def _left_row(ui, *children):
 
 
 def source_placeholder_text(tab=None, workflow=None):
+    if tab == TAB_CAMERA:
+        return CAMERA_SOURCE_PLACEHOLDER
     if tab == TAB_EFFECTS and normalize_effect_workflow(workflow) == WORKFLOW_VIDEO_EFFECT:
         return VIDEO_SOURCE_PLACEHOLDER
     return IMAGE_SOURCE_PLACEHOLDER
@@ -1179,12 +1185,20 @@ def _source_card(ui, effects=False):
         ]),
         ui.Label({
             "ID": "EffectsSourceSummary" if effects else "SourceSummary",
-            "Text": IMAGE_SOURCE_PLACEHOLDER,
+            "Text": IMAGE_SOURCE_PLACEHOLDER if effects else CAMERA_SOURCE_PLACEHOLDER,
             "WordWrap": True,
             "Weight": 0,
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
+    if not effects:
+        children.append(ui.Label({
+            "ID": "CameraThumb",
+            "Text": "Source",
+            "Weight": 0,
+            "MinimumSize": [CAMERA_THUMB_WIDTH, CAMERA_THUMB_HEIGHT],
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }))
     if effects:
         single_page = ui.VGroup({"ID": "EffectsSingleThumbPage", "Weight": 0, "Spacing": 0}, [
             ui.Label({
@@ -1790,16 +1804,25 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_enabled(_item(items, "BatchPrompt"), effect_on)
 
     def update_thumbs():
+        camera_thumb = thumbnail_html(state.get("before"), width=CAMERA_THUMB_WIDTH) or "Source"
+        set_widget_text(_item(items, "CameraThumb"), camera_thumb)
         set_widget_text(_item(items, "SourceThumb"), thumbnail_html(state.get("before")) or "Source")
         set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
         set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after")) or "Out")
         set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
         set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
 
+    def clear_loaded_source():
+        state["source"] = None
+        state["before"] = None
+        state["after"] = None
+        update_source_placeholders()
+        update_thumbs()
+
     def update_source_placeholders():
         placeholder = source_placeholder_text(state.get("tab"), current_effect_workflow())
         if not state.get("source"):
-            set_widget_text(_item(items, "SourceSummary"), IMAGE_SOURCE_PLACEHOLDER)
+            set_widget_text(_item(items, "SourceSummary"), CAMERA_SOURCE_PLACEHOLDER)
             set_widget_text(_item(items, "EffectsSourceSummary"), placeholder)
 
     def apply_detected_source(source, log_prefix="Source"):
@@ -1824,14 +1847,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             return
         try:
             workflow = current_effect_workflow()
-            if still_source_mode(state.get("tab"), workflow):
+            if state.get("tab") == TAB_CAMERA:
+                source = bridge.detect_camera_source()
+            elif still_source_mode(state.get("tab"), workflow):
                 source = bridge.detect_source(prefer_still=True)
             else:
                 source = bridge.detect_source(prefer_video=True)
             apply_detected_source(source)
         except Exception as error:
-            state["source"] = None
-            update_source_placeholders()
+            clear_loaded_source()
             log(f"Refresh failed: {error}")
         sync_effect_controls()
 
@@ -2071,8 +2095,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if state["running"] or state["previewing"]:
             return
         try:
-            if not state.get("before"):
+            if (not state.get("before")) or source_is_timeline(state.get("source")):
                 refresh_source()
+            if source_is_timeline(state.get("source")):
+                raise ResolveBridgeError(CAMERA_SOURCE_PLACEHOLDER)
             if not state.get("before"):
                 raise ResolveBridgeError("Refresh a source frame first")
             settings = current_settings(TAB_CAMERA)
@@ -2550,6 +2576,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_tab(index)
         update_source_placeholders()
         sync_effect_controls()
+        if index == TAB_CAMERA and source_is_timeline(state.get("source")):
+            clear_loaded_source()
         if index in (TAB_CAMERA, TAB_EFFECTS) and not state["running"]:
             refresh_source()
 

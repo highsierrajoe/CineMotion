@@ -8,6 +8,9 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.dirname(__file__))
 
 from cinemotion.ui import (
+    CAMERA_SOURCE_PLACEHOLDER,
+    CAMERA_THUMB_HEIGHT,
+    CAMERA_THUMB_WIDTH,
     CARD_STYLESHEET,
     IMAGE_SOURCE_PLACEHOLDER,
     THUMB_STACK_DUAL,
@@ -18,6 +21,7 @@ from cinemotion.ui import (
     apply_effects_thumb_mode,
     apply_window_layout,
     build_batch_page,
+    build_camera_page,
     build_effects_page,
     build_main_layout,
     create_main_window,
@@ -26,6 +30,7 @@ from cinemotion.ui import (
     tab_bar_label,
     window_creation_attrs,
 )
+from cinemotion.workflow import thumbnail_html
 from cinemotion.workflow import (
     TAB_LABELS,
     WORKFLOW_IMAGE_MOVE_EFFECT,
@@ -149,9 +154,11 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("Browse…", labels)
         self.assertIn("EffectsThumbStack", ids)
         self.assertIn("SourceThumb", ids)
+        self.assertIn("CameraThumb", ids)
         self.assertIn("InThumb", ids)
         self.assertIn("OutThumb", ids)
         self.assertIn(IMAGE_SOURCE_PLACEHOLDER, labels)
+        self.assertIn(CAMERA_SOURCE_PLACEHOLDER, labels)
 
     def test_run_ui_tracks_tab_index_in_python_state(self):
         source = inspect.getsource(run_ui)
@@ -254,6 +261,38 @@ class LayoutTests(unittest.TestCase):
         self.assertNotIn("SetOut", source)
         self.assertNotIn("DifferentOut", source)
         self.assertNotIn("different_out", source)
+
+    def test_camera_motion_source_card_has_confirmation_thumbnail(self):
+        layout = build_camera_page(FakeUI(), "line")
+        ids = _collect_ids(layout)
+        labels = _collect_text(layout)
+        self.assertIn("SourceCard", ids)
+        self.assertIn("RefreshSource", ids)
+        self.assertIn("BrowseSource", ids)
+        self.assertIn("CameraThumb", ids)
+        self.assertIn(CAMERA_SOURCE_PLACEHOLDER, labels)
+        thumb = _find_by_id(layout, "CameraThumb")
+        spec = thumb.get("spec") if isinstance(thumb, dict) else {
+            "Text": getattr(thumb, "Text", None),
+            "MinimumSize": getattr(thumb, "MinimumSize", None),
+        }
+        self.assertEqual(spec.get("Text"), "Source")
+        self.assertEqual(spec.get("MinimumSize"), [CAMERA_THUMB_WIDTH, CAMERA_THUMB_HEIGHT])
+        self.assertGreaterEqual(CAMERA_THUMB_WIDTH, 160)
+        self.assertLessEqual(CAMERA_THUMB_WIDTH, 200)
+        self.assertEqual(CAMERA_THUMB_HEIGHT, int(round(CAMERA_THUMB_WIDTH * 9 / 16)))
+        source_card = _find_by_id(layout, "SourceCard")
+        card_ids = _collect_ids(source_card)
+        self.assertIn("CameraThumb", card_ids)
+        self.assertLess(card_ids.index("SourceSummary"), card_ids.index("CameraThumb"))
+        run_source = inspect.getsource(run_ui)
+        self.assertIn('thumbnail_html(state.get("before"), width=CAMERA_THUMB_WIDTH)', run_source)
+        self.assertIn('"CameraThumb"', run_source)
+        self.assertIn('or "Source"', run_source)
+        self.assertIn("detect_camera_source()", run_source)
+        html = thumbnail_html("/tmp/camera-source.png", width=CAMERA_THUMB_WIDTH)
+        self.assertIn('width="180"', html)
+        self.assertIn("file:///tmp/camera-source.png", html)
 
 
 if __name__ == "__main__":
