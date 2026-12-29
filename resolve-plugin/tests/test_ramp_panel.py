@@ -125,6 +125,11 @@ class RampPanelTests(unittest.TestCase):
         self.assertIn("Kept Edit whip because you changed it", message)
         self.assertEqual([timeline.name for timeline in self.app.timelines], ["Edit", "Edit whip", "Edit whip 2"])
 
+    def test_redo_keeps_a_timeline_with_a_new_grade(self):
+        self.panel.apply()
+        self.app.current.look = "warmer"
+        self.assertIn("Kept Edit whip", self.panel.redo())
+
     def test_redo_changes_only_the_nearest_whip(self):
         for seconds in (2, 6):
             self.park(seconds)

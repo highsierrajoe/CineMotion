@@ -212,6 +212,7 @@ class FakeItem:
 class FakeTimeline:
     def __init__(self, name, items, timecode="01:00:02:00"):
         self.name, self.items, self.timecode, self.blobs = name, items, timecode, {}
+        self.look = ""
 
     def GetName(self):
         return self.name
@@ -244,6 +245,9 @@ class FakeTimeline:
 
     def GetItemListInTrack(self, kind, index):
         return self.items
+
+    def ExportFrame(self, frame, options):
+        return {"success": True, "data": f"{frame}{self.look}"}
 
     def Export(self, path, kind, subtype):
         FakeTimeline.last_export = self
@@ -321,6 +325,20 @@ class FakeApp:
         self.current, self.page = created, "edit"
         self.folder.clips += [FakeMedia(kind="Timeline"), FakeMedia(kind="Audio", name="song.mp3 import")]
         return created
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_export_noise_is_ignored(self):
+        stamp = "LastModTime".encode("utf-16-be").hex() + "0000000400"
+        texts = [
+            f'<A DbId="{uid}"><Body>{body}</Body><DbSavedTime>{saved}</DbSavedTime><F>{stamp}{time}</F><In>5</In></A>'
+            for uid, body, saved, time in (
+                ("21a790f8-775e-4a18-ace5-26653c73a125", "81aa", "1", "00000001874333d0"),
+                ("0b3f2c11-1111-4222-8333-123456789abc", "81bb", "2", "000000018743bff1"),
+            )
+        ]
+        self.assertEqual(sr._stable_text(texts[0]), sr._stable_text(texts[1]))
+        self.assertIn("<In>5</In>", sr._stable_text(texts[0]))
 
 
 class RamperTests(unittest.TestCase):

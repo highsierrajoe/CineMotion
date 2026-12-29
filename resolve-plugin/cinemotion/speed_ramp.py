@@ -37,6 +37,7 @@ IN_EASE = 21.5
 IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
 
+FRAME_OPTIONS = {"outputType": "encodedString", "encodedImageFormat": "png", "maxDimension": 320}
 PLAYHEAD_ATTEMPTS = 10
 PLAYHEAD_WAIT = 0.1
 
@@ -58,6 +59,14 @@ _CLIP_RE = re.compile(r"<Sm2TiVideoClip\b.*?</Sm2TiVideoClip>", re.S)
 _NAME_RE = re.compile(r"<Name>([^<]*)</Name>")
 _START_RE = re.compile(r"<Start>(-?\d+)</Start>")
 _ID_RE = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+# Parts of a DRT that change on every export: IDs, save times, and grades, which
+# Resolve compresses differently each time.
+_VOLATILE_RES = (
+    _ID_RE,
+    re.compile(r"<Body>.*?</Body>", re.S),
+    re.compile(r"<(DbSavedTime|LastChangedTime|LastRenderedTime)>[^<]*</\1>"),
+    re.compile("LastModTime".encode("utf-16-be").hex() + r"0000000400[0-9a-f]{16}"),
+)
 _TIMEMAP_RE = re.compile(r"<MediaTimemapBA>([0-9a-fA-F]*)</MediaTimemapBA>")
 
 
@@ -293,6 +302,12 @@ def timemap_mode(data):
     return struct.unpack(">I", data[index:index + 4])[0]
 
 
+def _stable_text(xml):
+    for pattern in _VOLATILE_RES:
+        xml = pattern.sub("", xml)
+    return xml
+
+
 def _clip_key(xml):
     name, start = _NAME_RE.search(xml), _START_RE.search(xml)
     if not name or not start:
@@ -463,10 +478,11 @@ class SpeedRamper:
                 raise SpeedRampError(f"Resolve did not keep the eased ramp on {key[0]}")
 
     def fingerprint(self, timeline):
-        """The timeline's saved content, to tell whether the user has edited it.
+        """Identify a timeline's content, to tell whether the user has edited it.
 
-        IDs change on every export, so they are left out. Returns None when the
-        timeline cannot be read; treat that as edited.
+        Combines the saved structure with one rendered frame per clip, which
+        shows grade changes. Returns None when the timeline cannot be read;
+        treat that as edited.
         """
         folder = tempfile.mkdtemp(prefix="cinemotion-ramp-")
         try:
@@ -474,14 +490,30 @@ class SpeedRamper:
             self._export(timeline, path)
             digest = hashlib.sha256()
             with zipfile.ZipFile(path) as archive:
-                texts = [_ID_RE.sub("", archive.read(name).decode("utf-8")) for name in _sequence_names(archive)]
+                texts = [_stable_text(archive.read(name).decode("utf-8")) for name in _sequence_names(archive)]
             for text in sorted(texts):
                 digest.update(text.encode("utf-8"))
+            for frame in self._sample_frames(timeline):
+                image = timeline.ExportFrame(frame, dict(FRAME_OPTIONS))
+                if not image.get("success"):
+                    return None
+                digest.update(image["data"].encode("ascii"))
             return digest.hexdigest()
         except Exception:
             return None
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+    @staticmethod
+    def _sample_frames(timeline):
+        """The middle of every video clip, as offsets from the timeline start."""
+        start = int(timeline.GetStartFrame())
+        return sorted({
+            int(item.GetStart()) - start + int(item.GetDuration()) // 2
+            for track in range(1, int(timeline.GetTrackCount("video") or 0) + 1)
+            for item in timeline.GetItemListInTrack("video", track) or []
+            if item.GetType() != "transition"
+        })
 
     def timeline_by_id(self, unique_id):
         for timeline in self._timelines():
