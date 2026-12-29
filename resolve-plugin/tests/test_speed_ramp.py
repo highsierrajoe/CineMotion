@@ -311,7 +311,7 @@ class RamperTests(unittest.TestCase):
         self.assertIs(self.app.current, result.timeline)
         self.assertEqual((self.app.page, result.timeline.timecode), ("cut", "01:00:02:00"))
         self.assertEqual(self.timeline.blobs, {})
-        self.assertEqual(result.warnings, ["Resolve added a second copy to the Media Pool: song.mp3 import"])
+        self.assertEqual(result.warnings, ["Resolve added song.mp3 import to the Media Pool. Keep it: the new timeline uses it"])
 
     def test_several_cuts_share_one_new_timeline(self):
         cuts = self.ramper.cuts()

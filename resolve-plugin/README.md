@@ -80,7 +80,7 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 - Each run creates one new timeline named `<timeline> whip` and never changes the original. The ramps are native Resolve keyframes with ease handles on the Retime Speed curve.
 - Clips need to match the timeline frame rate and have no speed change yet. Use clips of 5 seconds or more for a full-strength whip.
 - Resolve's API cannot set speed keyframes, so the engine edits the curves in an exported DRT and imports it. That format is undocumented. The new timeline is checked, and removed again if its layout differs or the ease is missing.
-- Resolve can add a second copy of the music to the Media Pool on import. The result lists it as a warning.
+- Resolve can add a second copy of the music to the Media Pool on import. The new timeline plays that copy, so deleting it silences the music. The result lists it as a warning.
 
 ## Tests
 

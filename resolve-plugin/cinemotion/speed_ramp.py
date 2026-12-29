@@ -461,7 +461,8 @@ class SpeedRamper:
         warnings = [warning for plan in plans for warning in plan.warnings]
         extra = self._extra_media(previous_folder, media_before)
         if extra:
-            warnings.append("Resolve added a second copy to the Media Pool: " + ", ".join(clip.GetName() for clip in extra))
+            names = ", ".join(clip.GetName() for clip in extra)
+            warnings.append(f"Resolve added {names} to the Media Pool. Keep it: the new timeline uses it")
         return WhipResult(created, name, original_name, plans, warnings)
 
     def _restore(self, timeline, page, timecode, folder):
