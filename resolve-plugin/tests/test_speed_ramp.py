@@ -1,0 +1,353 @@
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, ROOT)
+
+from cinemotion import speed_ramp as sr
+from cinemotion.resolve_bridge import ResolveBridge
+
+PLAIN = "024014000000000000"
+
+
+def clip_xml(name, start, blob=PLAIN):
+    return (
+        f'<Sm2TiVideoClip DbId="x"><Name>{name}</Name><Start>{start}</Start>'
+        f"<MediaTimemapBA>{blob}</MediaTimemapBA><pVer><Name>Version 1</Name></pVer></Sm2TiVideoClip>"
+    )
+
+
+def write_drt(path, clips):
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("project.xml", "<p/>")
+        archive.writestr("SeqContainer/a.xml", "<s>" + "".join(clip_xml(*clip) for clip in clips) + "</s>")
+
+
+class CurveTests(unittest.TestCase):
+    def test_out_matches_annie_dr_bedroom_whip(self):
+        curve = sr.whip_out_curve(0, 48, 120)
+        self.assertEqual(
+            curve.points,
+            ((0, 0, None), (40, 40, (-34.875, -34.875, 6, 78)), (46, 118, sr.NO_HANDLES), (48, 120, sr.NO_HANDLES)),
+        )
+        self.assertEqual((curve.percent, curve.soft), (1300, False))
+
+    def test_in_matches_annie_dr_bedroom_whip(self):
+        curve = sr.whip_in_curve(0, 48, 120)
+        self.assertEqual(curve.points, ((0, 0, None), (3, 68, (-3, -68, 21.5, 21.5)), (48, 113, sr.NO_HANDLES)))
+        self.assertEqual((curve.percent, curve.soft), (2267, False))
+
+    def test_trimmed_clips_cover_hidden_frames(self):
+        out, into = sr.whip_out_curve(22, 51, 120), sr.whip_in_curve(24, 47, 120)
+        self.assertEqual(out.points[1][:2], (65, 65))
+        self.assertEqual(out.points[-1][:2], (73, 120))
+        self.assertEqual(into.points[1], (24, 24, sr.NO_HANDLES))
+        self.assertEqual(into.points[2][:2], (27, 76))
+        self.assertEqual(into.points[-1][:2], (71, 120))
+
+    def test_long_clips_keep_the_same_speed(self):
+        self.assertEqual(sr.whip_out_curve(0, 48, 240).percent, 1300)
+        self.assertEqual(sr.whip_in_curve(0, 48, 240).percent, 2267)
+
+    def test_three_second_clips_are_soft(self):
+        out, into = sr.whip_out_curve(0, 48, 72), sr.whip_in_curve(0, 48, 72)
+        self.assertEqual((out.percent, out.soft), (500, True))
+        self.assertEqual((into.percent, into.soft), (900, True))
+
+    def test_short_or_unspared_clips_are_refused(self):
+        for make in (sr.whip_out_curve, sr.whip_in_curve):
+            with self.assertRaisesRegex(sr.SpeedRampError, "too short"):
+                make(0, 8, 120)
+            with self.assertRaisesRegex(sr.SpeedRampError, "no spare footage"):
+                make(0, 48, 47)
+
+    def test_30_fps_uses_the_same_seconds(self):
+        curve = sr.whip_out_curve(0, 60, 150, 30)
+        self.assertEqual(curve.percent, round(curve.points[2][1] - curve.points[1][1]) * 100 // 8)
+        self.assertEqual(curve.points[-1][0], 60)
+
+
+class FormatTests(unittest.TestCase):
+    def test_keyframe_bytes_match_resolve(self):
+        points = ((0, 0, None), (42, 42, (-33, -33, 6, 78)), (48, 120, None))
+        # Read from a timeline saved by Resolve 21.2.
+        expected = (
+            "0a000a4409000000000000fc3f11000000000000fc3f1a30000000000000f6bf000000000000f6bf000000000000d03f"
+            "0000000000000a40000000000000000000000000000000000a12090000000000000040110000000000001440"
+        )
+        self.assertEqual(sr.encode_keyframes(points, 24).hex(), expected)
+
+    def test_timemap_is_retime_speed_and_uncompressed(self):
+        blob = sr.encode_timemap(sr.whip_out_curve(0, 48, 120).points, 24, 5.0)
+        self.assertEqual(sr.timemap_mode(blob), 2)
+        self.assertEqual(struct.unpack(">II", blob[:8]), (1, 8))
+        self.assertIn(b"\x80" + sr.encode_keyframes(sr.whip_out_curve(0, 48, 120).points, 24), blob)
+        self.assertIsNone(sr.timemap_mode(bytes.fromhex(PLAIN)))
+
+    def test_curve_that_stops_early_keeps_the_media_end(self):
+        # Resolve drops the ease when this is the end of the curve instead.
+        curve = sr.whip_out_curve(0, 35, 120)
+        self.assertLess(curve.points[-1][1], 120)
+        with tempfile.TemporaryDirectory() as folder:
+            source, dest = os.path.join(folder, "a.drt"), os.path.join(folder, "b.drt")
+            write_drt(source, [("A", 0)])
+            sr.patch_drt(source, dest, {("A", 0): curve}, 24)
+            blob = sr.read_timemaps(dest)[("A", 0)][0]
+        key = "LastValidYOffset".encode("utf-16-be")
+        index = blob.index(key) + len(key) + 5
+        self.assertEqual(struct.unpack(">d", blob[index:index + 8])[0], 5.0)
+
+    def test_patch_changes_only_the_chosen_clips(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source, dest = os.path.join(folder, "a.drt"), os.path.join(folder, "b.drt")
+            write_drt(source, [("A &amp; B.mp4", 0), ("A &amp; B.mp4", 48), ("C.mp4", 96)])
+            sr.patch_drt(source, dest, {("A & B.mp4", 48): sr.whip_out_curve(0, 48, 120)}, 24)
+            maps = sr.read_timemaps(dest)
+            self.assertEqual(sr.timemap_mode(maps[("A & B.mp4", 48)][0]), 2)
+            self.assertEqual(maps[("A & B.mp4", 0)][0].hex(), PLAIN)
+            self.assertEqual(maps[("C.mp4", 96)][0].hex(), PLAIN)
+            with zipfile.ZipFile(dest) as archive:
+                self.assertEqual(archive.namelist(), ["project.xml", "SeqContainer/a.xml"])
+
+    def test_patch_refuses_unknown_ambiguous_or_ramped_clips(self):
+        curve = sr.whip_out_curve(0, 48, 120)
+        with tempfile.TemporaryDirectory() as folder:
+            source, dest = os.path.join(folder, "a.drt"), os.path.join(folder, "b.drt")
+            write_drt(source, [("A", 0), ("A", 0), ("R", 48, sr.encode_timemap(curve.points, 24, 5.0).hex())])
+            for key, message in ((("X", 0), "identify"), (("A", 0), "identify"), (("R", 48), "already has")):
+                with self.assertRaisesRegex(sr.SpeedRampError, message):
+                    sr.patch_drt(source, dest, {key: curve}, 24)
+                self.assertFalse(os.path.exists(dest))
+
+
+class FakeMedia:
+    def __init__(self, fps=24.0, kind="Video", name="media"):
+        self.fps, self.kind, self.name = fps, kind, name
+
+    def GetClipProperty(self):
+        return {"FPS": self.fps, "Type": self.kind}
+
+    def GetUniqueId(self):
+        return id(self)
+
+    def GetName(self):
+        return self.name
+
+
+class FakeItem:
+    def __init__(self, name, start, length, hidden=0, spare=73, kind="video", speed=100.0, fps=24.0):
+        self.name, self.start, self.length = name, start, length
+        self.hidden, self.spare, self.kind, self.speed = hidden, spare, kind, speed
+        self.media = FakeMedia(fps) if kind == "video" else None
+
+    def GetName(self):
+        return self.name
+
+    def GetType(self):
+        return self.kind
+
+    def GetStart(self):
+        return self.start
+
+    def GetEnd(self):
+        return self.start + self.length
+
+    def GetDuration(self):
+        return self.length
+
+    def GetLeftOffset(self):
+        return self.hidden
+
+    def GetRightOffset(self):
+        return self.spare
+
+    def GetSpeed(self):
+        return {"Percentage": self.speed}
+
+    def GetMediaPoolItem(self):
+        return self.media
+
+
+class FakeTimeline:
+    def __init__(self, name, items, timecode="01:00:02:00"):
+        self.name, self.items, self.timecode, self.blobs = name, items, timecode, {}
+
+    def GetName(self):
+        return self.name
+
+    def SetName(self, name):
+        self.name = name
+        return True
+
+    def GetUniqueId(self):
+        return id(self)
+
+    def GetStartFrame(self):
+        return 86400
+
+    def GetStartTimecode(self):
+        return "01:00:00:00"
+
+    def GetCurrentTimecode(self):
+        return self.timecode
+
+    def SetCurrentTimecode(self, value):
+        self.timecode = value
+        return True
+
+    def GetSettings(self):
+        return {"timelineFrameRate": 24.0}
+
+    def GetTrackCount(self, kind):
+        return 1 if kind == "video" else 0
+
+    def GetItemListInTrack(self, kind, index):
+        return self.items
+
+    def Export(self, path, kind, subtype):
+        write_drt(path, [(i.name, i.start, self.blobs.get(i.start, PLAIN)) for i in self.items if i.kind == "video"])
+        return True
+
+
+class FakeFolder:
+    def __init__(self):
+        self.clips = []
+
+    def GetClipList(self):
+        return list(self.clips)
+
+
+class FakeApp:
+    """Resolve, project and media pool in one object."""
+
+    EXPORT_DRT, EXPORT_NONE = "drt", "none"
+
+    def __init__(self, timeline):
+        self.timelines, self.current, self.page = [timeline], timeline, "cut"
+        self.folder, self.drop_mode, self.shift = FakeFolder(), False, 0
+
+    def GetProjectManager(self):
+        return self
+
+    def GetCurrentProject(self):
+        return self
+
+    def GetMediaPool(self):
+        return self
+
+    def GetCurrentTimeline(self):
+        return self.current
+
+    def SetCurrentTimeline(self, timeline):
+        self.current = timeline
+        return True
+
+    def GetTimelineCount(self):
+        return len(self.timelines)
+
+    def GetTimelineByIndex(self, index):
+        return self.timelines[index - 1]
+
+    def GetCurrentPage(self):
+        return self.page
+
+    def OpenPage(self, page):
+        self.page = page
+        return True
+
+    def GetCurrentFolder(self):
+        return self.folder
+
+    def SetCurrentFolder(self, folder):
+        return True
+
+    def DeleteTimelines(self, timelines):
+        self.timelines = [timeline for timeline in self.timelines if timeline not in timelines]
+        return True
+
+    def DeleteClips(self, clips):
+        self.folder.clips = [clip for clip in self.folder.clips if clip not in clips]
+        return True
+
+    def ImportTimelineFromFile(self, path):
+        base = self.current
+        items = [FakeItem(i.name, i.start + self.shift, i.length, kind=i.kind) for i in base.items]
+        created = FakeTimeline("import", items, "01:00:00:00")
+        if not self.drop_mode:
+            created.blobs = {start: blobs[0].hex() for (_, start), blobs in sr.read_timemaps(path).items()}
+        self.timelines.append(created)
+        self.current, self.page = created, "edit"
+        self.folder.clips += [FakeMedia(kind="Timeline"), FakeMedia(kind="Audio", name="song.mp3 import")]
+        return created
+
+
+class RamperTests(unittest.TestCase):
+    def setUp(self):
+        self.items = [
+            FakeItem("a", 86400, 48),
+            FakeItem("b", 86448, 48),
+            FakeItem("c", 86496, 48),
+            FakeItem("d", 86544, 48),
+            FakeItem("dissolve", 86592, 12, kind="transition"),
+            FakeItem("e", 86592, 48),
+        ]
+        self.timeline = FakeTimeline("Edit", self.items)
+        self.app = FakeApp(self.timeline)
+        self.ramper = sr.SpeedRamper(ResolveBridge(self.app))
+
+    def test_nearest_cut_follows_the_playhead_and_skips_transitions(self):
+        self.assertEqual([cut.frame for cut in self.ramper.cuts()], [86448, 86496, 86544])
+        self.assertEqual(self.ramper.nearest_cut().frame, 86448)
+        self.timeline.timecode = "01:00:08:00"
+        self.assertEqual(self.ramper.nearest_cut().frame, 86544)
+
+    def test_apply_creates_a_new_timeline_and_restores_the_cut_page(self):
+        result = self.ramper.apply([self.ramper.plan(self.ramper.nearest_cut())])
+        self.assertEqual((result.name, result.original_name), ("Edit whip", "Edit"))
+        self.assertIs(self.app.current, result.timeline)
+        self.assertEqual((self.app.page, result.timeline.timecode), ("cut", "01:00:02:00"))
+        self.assertEqual(self.timeline.blobs, {})
+        self.assertEqual(result.warnings, ["Resolve added song.mp3 import to the Media Pool. Keep it: the new timeline uses it"])
+
+    def test_several_cuts_share_one_new_timeline(self):
+        cuts = self.ramper.cuts()
+        self.ramper.apply([self.ramper.plan(cuts[0]), self.ramper.plan(cuts[2])])
+        self.assertEqual(len(self.app.timelines), 2)
+        self.app.current = self.timeline
+        with self.assertRaisesRegex(sr.SpeedRampError, "two whips"):
+            self.ramper.apply([self.ramper.plan(cuts[0]), self.ramper.plan(cuts[1])])
+
+    def test_names_do_not_pile_up(self):
+        self.timeline.name = "Edit whip"
+        self.assertEqual(self.ramper._new_name("Edit whip"), "Edit whip 2")
+
+    def test_failed_check_removes_the_new_timeline(self):
+        for setting, value, message in (("drop_mode", True, "eased ramp"), ("shift", 1, "did not match")):
+            self.app.drop_mode, self.app.shift = False, 0
+            setattr(self.app, setting, value)
+            with self.assertRaisesRegex(sr.SpeedRampError, message):
+                self.ramper.apply([self.ramper.plan(self.ramper.cuts()[0])])
+            self.assertEqual(self.app.timelines, [self.timeline])
+            self.assertIs(self.app.current, self.timeline)
+            self.assertEqual(self.app.page, "cut")
+            self.assertNotIn("song.mp3 import", [clip.name for clip in self.app.folder.clips])
+
+    def test_plan_warns_about_short_clips_and_refuses_unsupported_ones(self):
+        self.items[0].spare = 25
+        warnings = self.ramper.plan(self.ramper.cuts()[0]).warnings
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("500%", warnings[0])
+        self.items[0].speed = -100.0
+        with self.assertRaisesRegex(sr.SpeedRampError, "already has a speed change"):
+            self.ramper.plan(self.ramper.cuts()[0])
+        self.items[0].speed, self.items[0].media.fps = 100.0, 30.0
+        with self.assertRaisesRegex(sr.SpeedRampError, "matching frame rates"):
+            self.ramper.plan(self.ramper.cuts()[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
