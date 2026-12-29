@@ -60,6 +60,7 @@ class InPlaceRun:
     backup: str
     layout: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
+    unlinked: bool = False
 
 
 class InPlaceRamper(SpeedRamper):
@@ -72,7 +73,7 @@ class InPlaceRamper(SpeedRamper):
             kind = str((_call(item.GetMediaPoolItem(), "GetClipProperty") or {}).get("Type") or "")
             if kind == "Compound":
                 raise SpeedRampError(
-                    f"{item.GetName()} is a compound clip. Select it and choose Clip > Decompose in Place first"
+                    f"{item.GetName()} is a whip or compound clip. Each clip can be in only one whip"
                 )
         if _call(timeline, "GetIsTrackLocked", "video", cut.track):
             raise SpeedRampError(f"Video track {cut.track} is locked. Unlock it first")
@@ -316,6 +317,9 @@ class InPlaceRamper(SpeedRamper):
         source = os.path.join(session, "source.drt")
         run = InPlaceRun(timeline.GetUniqueId(), timeline.GetName(), source, fps, whips, "")
         run.layout = layout
+        run.unlinked = any(
+            _call(item, "GetLinkedItems") for plan in plans for item in (plan.cut.outgoing, plan.cut.incoming)
+        )
         try:
             self._export(timeline, source)
             built = self.build(source, layout, curves, whips, fps)

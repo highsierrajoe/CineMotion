@@ -284,6 +284,7 @@ class InPlaceTests(unittest.TestCase):
         self.assertTrue(done)
         self.assertIn("Added 1 whip to Edit.", message)
         self.assertIn("Decompose in Place", message)
+        self.assertIn("no longer linked", message)
         self.assertIs(self.app.current, self.app.main)
         self.assertEqual(self.app.page, "cut")
         self.assertEqual([entry[:3] for entry in self.layout()], [("Whip a", 86400, 96), ("c", 86496, 48), ("d", 86544, 48)])

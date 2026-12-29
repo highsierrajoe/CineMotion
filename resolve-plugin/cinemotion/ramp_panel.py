@@ -267,11 +267,14 @@ class RampPanel:
         self._runs.append(run)
         self._cuts, self._shown = [], None
         count = "1 whip" if len(plans) == 1 else f"{len(plans)} whips"
-        return "\n".join([
+        lines = [
             f"Added {count} to {run.name}.",
             "To adjust handles: Edit page, select the whip, then Clip > Decompose in Place.",
             f"Backup: {run.backup}, in the {BACKUP_BIN} bin.",
-        ])
+        ]
+        if run.unlinked:
+            lines.append("The clips' audio stayed in place but is no longer linked to them.")
+        return "\n".join(lines)
 
     def _confirm(self, action, ramper, timeline, whip):
         """Ask for a second click before replacing something the user changed."""
