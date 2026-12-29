@@ -1,0 +1,468 @@
+"""Eased speed-ramp "whips" across a cut, as native Resolve retime curves.
+
+Resolve's scripting API cannot set speed keyframes, and pasting a curve with
+``CopyAttributes`` loses its ease. Instead the timeline is exported as a DRT,
+the curves of the chosen clips are replaced, and the DRT is imported as a new
+timeline. The original timeline is never changed.
+
+The DRT curve format is undocumented (checked with Resolve 21.2), so the new
+timeline is verified and removed again if anything looks wrong.
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import re
+import shutil
+import struct
+import tempfile
+import uuid
+import zipfile
+from dataclasses import dataclass, field
+
+from .resolve_bridge import ResolveBridgeError, _call
+
+# Joe's bedroom whip from the 16444 Annie Dr edit, in frames at 24 fps.
+BASE_FPS = 24.0
+OUT_BURST = 6
+OUT_TAIL = 2  # Joe ends the outgoing clip at 100% on purpose: it plays smoother.
+OUT_EASE = 34.875
+OUT_BURST_SOURCE = 78
+IN_BURST = 3
+IN_EASE = 21.5
+IN_BURST_SOURCE = 68
+MIN_NORMAL = 6
+
+# Below these the whip still works but looks soft, so the user is asked first.
+OUT_SOFT_PERCENT = 800
+IN_SOFT_PERCENT = 1000
+
+# 1 puts the handles on the Retime Frame curve, 2 on the Retime Speed curve.
+MODE_RETIME_SPEED = 2
+PLAIN_TIMEMAP_BYTES = 9
+NO_HANDLES = (0.0, 0.0, 0.0, 0.0)
+
+_CLIP_RE = re.compile(r"<Sm2TiVideoClip\b.*?</Sm2TiVideoClip>", re.S)
+_NAME_RE = re.compile(r"<Name>([^<]*)</Name>")
+_START_RE = re.compile(r"<Start>(-?\d+)</Start>")
+_TIMEMAP_RE = re.compile(r"<MediaTimemapBA>([0-9a-fA-F]*)</MediaTimemapBA>")
+
+
+class SpeedRampError(ResolveBridgeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Curve:
+    """Keyframes as (time, source, handles) in frames, with the peak speed."""
+
+    points: tuple
+    percent: int
+    soft: bool
+
+
+@dataclass(frozen=True)
+class ClipInfo:
+    name: str
+    start: int
+    length: int
+    hidden: int
+    spare: int
+
+    @property
+    def last_source_frame(self):
+        return self.hidden + self.length + self.spare - 1
+
+
+@dataclass(frozen=True)
+class Cut:
+    track: int
+    frame: int
+    outgoing: object
+    incoming: object
+
+
+@dataclass
+class WhipPlan:
+    cut: Cut
+    out_clip: ClipInfo
+    in_clip: ClipInfo
+    out_curve: Curve
+    in_curve: Curve
+
+    @property
+    def warnings(self):
+        found = []
+        for clip, curve in ((self.out_clip, self.out_curve), (self.in_clip, self.in_curve)):
+            if curve.soft:
+                found.append(
+                    f"{clip.name} has little spare footage, so its ramp only reaches about {curve.percent}%. "
+                    "Use a clip of 5 seconds or more for a full whip."
+                )
+        return found
+
+
+@dataclass
+class WhipResult:
+    timeline: object
+    name: str
+    original_name: str
+    plans: list
+    warnings: list = field(default_factory=list)
+
+
+# --- Curve math ---------------------------------------------------------------
+
+def _scale(fps):
+    return float(fps) / BASE_FPS
+
+
+def whip_out_curve(hidden, length, last_source, fps=BASE_FPS):
+    """100%, ease into a burst near the end, then two frames at 100%."""
+    scale = _scale(fps)
+    burst = max(1, round(OUT_BURST * scale))
+    tail = max(1, round(OUT_TAIL * scale))
+    normal = length - burst - tail
+    if normal < MIN_NORMAL * scale:
+        raise SpeedRampError("The outgoing clip is too short on the timeline for a whip")
+    key = hidden + normal
+    burst_source = min(last_source - tail - key, round(OUT_BURST_SOURCE * scale))
+    if burst_source <= burst:
+        raise SpeedRampError("The outgoing clip has no spare footage after its out point")
+    ease = min(OUT_EASE * scale, normal)
+    percent = round(burst_source / burst * 100)
+    points = (
+        (0, 0, None),
+        (key, key, (-ease, -ease, burst, burst_source)),
+        (key + burst, key + burst_source, NO_HANDLES),
+        (key + burst + tail, key + burst_source + tail, NO_HANDLES),
+    )
+    return Curve(points, percent, percent < OUT_SOFT_PERCENT)
+
+
+def whip_in_curve(hidden, length, last_source, fps=BASE_FPS):
+    """Start in a burst, then ease down to 100%."""
+    scale = _scale(fps)
+    burst = max(1, round(IN_BURST * scale))
+    normal = length - burst
+    if normal < MIN_NORMAL * scale:
+        raise SpeedRampError("The incoming clip is too short on the timeline for a whip")
+    burst_source = min(last_source - hidden - normal, round(IN_BURST_SOURCE * scale))
+    if burst_source <= burst:
+        raise SpeedRampError("The incoming clip has no spare footage after its out point")
+    ease = min(IN_EASE * scale, normal)
+    percent = round(burst_source / burst * 100)
+    points = [(0, 0, None)]
+    if hidden:
+        # The curve also covers the frames trimmed off the start of the clip.
+        points.append((hidden, hidden, NO_HANDLES))
+    points.append((hidden + burst, hidden + burst_source, (-burst, -burst_source, ease, ease)))
+    points.append((hidden + length, hidden + burst_source + normal, NO_HANDLES))
+    return Curve(tuple(points), percent, percent < IN_SOFT_PERCENT)
+
+
+# --- DRT curve format ---------------------------------------------------------
+
+def _varint(value):
+    out = b""
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if not value:
+            return out + bytes([byte])
+        out += bytes([byte | 0x80])
+
+
+def encode_keyframes(points, fps):
+    out = b""
+    for time, source, handles in points:
+        body = b""
+        if time:
+            body += b"\x09" + struct.pack("<d", time / fps)
+        if source:
+            body += b"\x11" + struct.pack("<d", source / fps)
+        if handles is not None:
+            values = [value / fps for value in handles] + [0.0, 0.0]
+            body += b"\x1a\x30" + struct.pack("<6d", *values)
+        out += b"\x0a" + _varint(len(body)) + body
+    return out
+
+
+def _entry(key, kind, data):
+    name = key.encode("utf-16-be")
+    return struct.pack(">I", len(name)) + name + struct.pack(">I", kind) + b"\x00" + data
+
+
+def _sized(data):
+    return struct.pack(">I", len(data)) + data
+
+
+def encode_timemap(points, fps):
+    """Serialize a curve the way Resolve stores it in ``MediaTimemapBA``."""
+    entries = [
+        _entry("YMin", 6, struct.pack(">d", -1.0)),
+        _entry("YMax", 6, struct.pack(">d", -1.0)),
+        _entry("XMax", 6, struct.pack(">d", points[-1][0] / fps)),
+        _entry("UniqueId", 10, _sized(str(uuid.uuid4()).encode("utf-16-be"))),
+        _entry("Mode", 2, struct.pack(">I", MODE_RETIME_SPEED)),
+        _entry("LastValidYOffset", 6, struct.pack(">d", points[-1][1] / fps)),
+        # 0x80 marks uncompressed data; Resolve writes 0x81 plus zstd.
+        _entry("KeyframesBA", 12, _sized(b"\x80" + encode_keyframes(points, fps))),
+        _entry("DbType", 10, _sized("Sm2TimeMap".encode("utf-16-be"))),
+    ]
+    return struct.pack(">II", 1, len(entries)) + b"".join(entries)
+
+
+def timemap_mode(data):
+    """Return the curve mode, or None for a plain clip or a curve without one."""
+    marker = _sized("Mode".encode("utf-16-be")) + struct.pack(">I", 2) + b"\x00"
+    index = data.find(marker)
+    if index < 0:
+        return None
+    index += len(marker)
+    return struct.unpack(">I", data[index:index + 4])[0]
+
+
+def _clip_key(xml):
+    name, start = _NAME_RE.search(xml), _START_RE.search(xml)
+    if not name or not start:
+        return None
+    return html.unescape(name.group(1)), int(start.group(1))
+
+
+def _sequence_names(archive):
+    return [name for name in archive.namelist() if name.startswith("SeqContainer") and name.endswith(".xml")]
+
+
+def read_timemaps(path):
+    """Return {(clip name, start frame): [curve bytes, ...]} for a DRT file."""
+    found = {}
+    with zipfile.ZipFile(path) as archive:
+        for name in _sequence_names(archive):
+            for match in _CLIP_RE.finditer(archive.read(name).decode("utf-8")):
+                key, blob = _clip_key(match.group(0)), _TIMEMAP_RE.search(match.group(0))
+                if key and blob:
+                    found.setdefault(key, []).append(bytes.fromhex(blob.group(1)))
+    return found
+
+
+def patch_drt(source, dest, curves, fps):
+    """Copy a DRT, replacing the curves of ``{(clip name, start frame): Curve}``."""
+    existing = read_timemaps(source)
+    for key in curves:
+        blobs = existing.get(key, [])
+        if len(blobs) != 1:
+            raise SpeedRampError(f"Could not identify {key[0]} in the exported timeline")
+        if len(blobs[0]) > PLAIN_TIMEMAP_BYTES:
+            raise SpeedRampError(f"{key[0]} already has a speed change. Reset its speed first")
+
+    def replace(match):
+        xml = match.group(0)
+        curve = curves.get(_clip_key(xml))
+        if curve is None:
+            return xml
+        blob = encode_timemap(curve.points, fps).hex()
+        return _TIMEMAP_RE.sub(f"<MediaTimemapBA>{blob}</MediaTimemapBA>", xml, count=1)
+
+    with zipfile.ZipFile(source) as archive, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
+        sequences = set(_sequence_names(archive))
+        for info in archive.infolist():
+            data = archive.read(info.filename)
+            if info.filename in sequences:
+                data = _CLIP_RE.sub(replace, data.decode("utf-8")).encode("utf-8")
+            out.writestr(info.filename, data)
+
+
+# --- Resolve ------------------------------------------------------------------
+
+def _number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class SpeedRamper:
+    def __init__(self, bridge):
+        self.bridge = bridge
+        self.resolve = bridge.resolve
+        self.project = bridge.project
+        self.media_pool = bridge.media_pool
+
+    def timeline(self):
+        timeline = self.project.GetCurrentTimeline()
+        if not timeline:
+            raise SpeedRampError("Open a timeline first")
+        return timeline
+
+    def timeline_fps(self, timeline):
+        settings = _call(timeline, "GetSettings") or {}
+        return _number(settings.get("timelineFrameRate")) or self.bridge.fps()
+
+    def cuts(self, timeline=None):
+        """Straight cuts between two neighboring video clips."""
+        timeline = timeline or self.timeline()
+        found = []
+        for track in range(1, int(timeline.GetTrackCount("video") or 0) + 1):
+            items = list(timeline.GetItemListInTrack("video", track) or [])
+            transitions = [item for item in items if item.GetType() == "transition"]
+            clips = sorted(
+                (item for item in items if item.GetType() == "video" and _call(item, "GetMediaPoolItem")),
+                key=lambda item: item.GetStart(),
+            )
+            for left, right in zip(clips, clips[1:]):
+                frame = int(right.GetStart())
+                if int(left.GetEnd()) != frame:
+                    continue
+                if any(item.GetStart() <= frame <= item.GetEnd() for item in transitions):
+                    continue
+                found.append(Cut(track, frame, left, right))
+        return found
+
+    def nearest_cut(self, timeline=None):
+        """The cut closest to the playhead. Works on the Cut and Edit pages."""
+        timeline = timeline or self.timeline()
+        cuts = self.cuts(timeline)
+        if not cuts:
+            raise SpeedRampError("There is no straight cut between two clips on this timeline")
+        playhead = self.bridge.playhead_frame(timeline)
+        return min(cuts, key=lambda cut: (abs(cut.frame - playhead), cut.track))
+
+    def clip_info(self, item, fps):
+        name = item.GetName()
+        speed = (_call(item, "GetSpeed") or {}).get("Percentage", 100.0)
+        if abs(float(speed) - 100.0) > 0.01:
+            raise SpeedRampError(f"{name} already has a speed change. Reset its speed first")
+        properties = _call(item.GetMediaPoolItem(), "GetClipProperty") or {}
+        clip_fps = _number(properties.get("FPS"))
+        if clip_fps and abs(clip_fps - fps) > 0.01:
+            raise SpeedRampError(
+                f"{name} is {clip_fps:g} fps but the timeline is {fps:g} fps. Whips need matching frame rates"
+            )
+        return ClipInfo(
+            name, int(item.GetStart()), int(item.GetDuration()), int(item.GetLeftOffset()), int(item.GetRightOffset())
+        )
+
+    def plan(self, cut, timeline=None):
+        """Check both clips and work out their ramps without changing anything."""
+        fps = self.timeline_fps(timeline or self.timeline())
+        out_clip, in_clip = self.clip_info(cut.outgoing, fps), self.clip_info(cut.incoming, fps)
+        return WhipPlan(
+            cut,
+            out_clip,
+            in_clip,
+            whip_out_curve(out_clip.hidden, out_clip.length, out_clip.last_source_frame, fps),
+            whip_in_curve(in_clip.hidden, in_clip.length, in_clip.last_source_frame, fps),
+        )
+
+    def _timelines(self):
+        count = int(self.project.GetTimelineCount() or 0)
+        return [self.project.GetTimelineByIndex(index) for index in range(1, count + 1)]
+
+    def _new_name(self, original):
+        base = re.sub(r" whip(?: \d+)?$", "", original)
+        taken = {timeline.GetName() for timeline in self._timelines()}
+        name, number = f"{base} whip", 2
+        while name in taken:
+            name, number = f"{base} whip {number}", number + 1
+        return name
+
+    @staticmethod
+    def _layout(timeline):
+        layout = []
+        for kind in ("video", "audio", "subtitle"):
+            for track in range(1, int(timeline.GetTrackCount(kind) or 0) + 1):
+                for item in timeline.GetItemListInTrack(kind, track) or []:
+                    layout.append((kind, track, item.GetType(), item.GetName(), item.GetStart(), item.GetDuration()))
+        return layout
+
+    def _export(self, timeline, path):
+        if not timeline.Export(path, self.resolve.EXPORT_DRT, self.resolve.EXPORT_NONE) or not os.path.isfile(path):
+            raise SpeedRampError("Resolve could not export the timeline")
+
+    def _verify(self, original_layout, created, curves, folder):
+        if self._layout(created) != original_layout:
+            raise SpeedRampError("The new timeline did not match the original")
+        path = os.path.join(folder, "check.drt")
+        self._export(created, path)
+        saved = read_timemaps(path)
+        for key in curves:
+            if [timemap_mode(blob) for blob in saved.get(key, [])] != [MODE_RETIME_SPEED]:
+                raise SpeedRampError(f"Resolve did not keep the eased ramp on {key[0]}")
+
+    def apply(self, plans):
+        """Add every planned whip in one new timeline; the original is kept."""
+        plans = list(plans)
+        if not plans:
+            raise SpeedRampError("Choose at least one cut")
+        curves = {}
+        for plan in plans:
+            for clip, curve in ((plan.out_clip, plan.out_curve), (plan.in_clip, plan.in_curve)):
+                key = (clip.name, clip.start)
+                if key in curves:
+                    raise SpeedRampError(f"{clip.name} is part of two whips. Leave a clip between them")
+                curves[key] = curve
+
+        original = self.timeline()
+        original_name = original.GetName()
+        layout = self._layout(original)
+        fps = self.timeline_fps(original)
+        page = _call(self.resolve, "GetCurrentPage")
+        timecode = _call(original, "GetCurrentTimecode")
+        previous_folder = self.bridge.current_folder()
+        known = {timeline.GetUniqueId() for timeline in self._timelines()}
+        media_before = self._media_ids(previous_folder)
+        folder = tempfile.mkdtemp(prefix="cinemotion-ramp-")
+        created = None
+        try:
+            source, patched = os.path.join(folder, "source.drt"), os.path.join(folder, "whip.drt")
+            self._export(original, source)
+            patch_drt(source, patched, curves, fps)
+            created = self.media_pool.ImportTimelineFromFile(patched)
+            if not created:
+                raise SpeedRampError("Resolve could not import the new timeline")
+            if created.GetUniqueId() in known:
+                created = None
+                raise SpeedRampError("Resolve did not create a new timeline")
+            self._verify(layout, created, curves, folder)
+            name = self._new_name(original_name)
+            if not created.SetName(name):
+                name = created.GetName()
+        except Exception:
+            if created:
+                _call(self.project, "SetCurrentTimeline", original)
+                _call(self.media_pool, "DeleteTimelines", [created])
+            self._restore(original, page, timecode, previous_folder)
+            raise
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+        self._restore(created, page, timecode, previous_folder)
+        warnings = [warning for plan in plans for warning in plan.warnings]
+        extra = self._extra_media(previous_folder, media_before)
+        if extra:
+            warnings.append("Resolve added a second copy to the Media Pool: " + ", ".join(extra))
+        return WhipResult(created, name, original_name, plans, warnings)
+
+    def _restore(self, timeline, page, timecode, folder):
+        _call(self.project, "SetCurrentTimeline", timeline)
+        self.bridge.restore_folder(folder)
+        # Importing a timeline can move Resolve to the Edit page.
+        if page:
+            _call(self.resolve, "OpenPage", page)
+        if timecode:
+            _call(timeline, "SetCurrentTimecode", timecode)
+
+    @staticmethod
+    def _media_ids(folder):
+        return {_call(clip, "GetUniqueId") for clip in _call(folder, "GetClipList") or []}
+
+    @staticmethod
+    def _extra_media(folder, before):
+        return [
+            clip.GetName()
+            for clip in _call(folder, "GetClipList") or []
+            if _call(clip, "GetUniqueId") not in before
+            and str((_call(clip, "GetClipProperty") or {}).get("Type") or "") != "Timeline"
+        ]
