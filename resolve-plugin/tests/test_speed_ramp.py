@@ -28,11 +28,11 @@ def write_drt(path, clips):
 
 
 class CurveTests(unittest.TestCase):
-    def test_out_matches_annie_dr_bedroom_whip(self):
+    def test_out_is_the_annie_dr_whip_with_one_frame_left(self):
         curve = sr.whip_out_curve(0, 48, 120)
         self.assertEqual(
             curve.points,
-            ((0, 0, None), (40, 40, (-34.875, -34.875, 6, 78)), (46, 118, sr.NO_HANDLES), (48, 120, sr.NO_HANDLES)),
+            ((0, 0, None), (41, 41, (-34.875, -34.875, 6, 78)), (47, 119, sr.NO_HANDLES), (48, 120, sr.NO_HANDLES)),
         )
         self.assertEqual((curve.percent, curve.soft), (1300, False))
 
@@ -43,7 +43,7 @@ class CurveTests(unittest.TestCase):
 
     def test_trimmed_clips_cover_hidden_frames(self):
         out, into = sr.whip_out_curve(22, 51, 120), sr.whip_in_curve(24, 47, 120)
-        self.assertEqual(out.points[1][:2], (65, 65))
+        self.assertEqual(out.points[1][:2], (66, 66))
         self.assertEqual(out.points[-1][:2], (73, 120))
         self.assertEqual(into.points[1], (24, 24, sr.NO_HANDLES))
         self.assertEqual(into.points[2][:2], (27, 76))
@@ -64,6 +64,43 @@ class CurveTests(unittest.TestCase):
                 make(0, 8, 120)
             with self.assertRaisesRegex(sr.SpeedRampError, "no spare footage"):
                 make(0, 48, 47)
+
+    def test_zero_adjustment_is_the_default_ramp(self):
+        for make, length in ((sr.whip_out_curve, 48), (sr.whip_in_curve, 48), (sr.whip_out_curve, 30)):
+            self.assertEqual(make(0, length, 120), make(0, length, 120, 24, sr.Adjust(0, 0)))
+
+    def test_position_moves_the_keyframe_away_from_the_cut(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=2))
+        self.assertEqual((out.points[1][0], out.points[2][0], out.points[3][0]), (39, 47, 48))
+        self.assertEqual(out.percent, 975)
+        self.assertEqual(sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=-2)).percent, 1950)
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(position=2))
+        self.assertEqual((into.points[1][0], into.percent), (5, 1360))
+
+    def test_ease_changes_only_the_100_percent_handle(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(ease=-10))
+        self.assertEqual(out.points[1][2], (-24.875, -24.875, 6, 78))
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(ease=10))
+        self.assertEqual(into.points[1][2], (-3, -68, 31.5, 31.5))
+        self.assertEqual((out.percent, into.percent), (1300, 2267))
+
+    def test_ease_still_shortens_when_the_default_does_not_fit(self):
+        self.assertEqual(sr.whip_out_curve(0, 30, 120).points[1][2][0], -23)
+        self.assertEqual(sr.whip_out_curve(0, 30, 120, 24, sr.Adjust(ease=-5)).points[1][2][0], -18)
+
+    def test_adjustments_stop_at_the_clip_limits(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(-50, 50))
+        self.assertEqual((out.used.position, out.position_range), (-4, (-4, 35)))
+        self.assertEqual(out.points[1][2][0], -44.875)
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(-50, -50))
+        self.assertEqual((into.used.position, into.position_range), (-2, (-2, 39)))
+        self.assertGreaterEqual(into.points[1][2][2], 1)
+        for curve in (out, into, sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(99, 99))):
+            times = [point[0] for point in curve.points]
+            self.assertEqual(times, sorted(set(times)))
+
+    def test_a_longer_burst_is_not_called_short_on_footage(self):
+        self.assertFalse(sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=8)).soft)
 
     def test_30_fps_uses_the_same_seconds(self):
         curve = sr.whip_out_curve(0, 60, 150, 30)
@@ -126,10 +163,10 @@ class FormatTests(unittest.TestCase):
 
 class FakeMedia:
     def __init__(self, fps=24.0, kind="Video", name="media"):
-        self.fps, self.kind, self.name = fps, kind, name
+        self.fps, self.kind, self.name, self.usage = fps, kind, name, "1"
 
     def GetClipProperty(self):
-        return {"FPS": self.fps, "Type": self.kind}
+        return {"FPS": self.fps, "Type": self.kind, "Usage": self.usage}
 
     def GetUniqueId(self):
         return id(self)
@@ -175,6 +212,7 @@ class FakeItem:
 class FakeTimeline:
     def __init__(self, name, items, timecode="01:00:02:00"):
         self.name, self.items, self.timecode, self.blobs = name, items, timecode, {}
+        self.look = ""
 
     def GetName(self):
         return self.name
@@ -208,7 +246,11 @@ class FakeTimeline:
     def GetItemListInTrack(self, kind, index):
         return self.items
 
+    def ExportFrame(self, frame, options):
+        return {"success": True, "data": f"{frame}{self.look}"}
+
     def Export(self, path, kind, subtype):
+        FakeTimeline.last_export = self
         write_drt(path, [(i.name, i.start, self.blobs.get(i.start, PLAIN)) for i in self.items if i.kind == "video"])
         return True
 
@@ -267,6 +309,10 @@ class FakeApp:
 
     def DeleteTimelines(self, timelines):
         self.timelines = [timeline for timeline in self.timelines if timeline not in timelines]
+        self.page = "edit"
+        for timeline in timelines:
+            if getattr(timeline, "song", None):
+                timeline.song.usage = "0"
         return True
 
     def DeleteClips(self, clips):
@@ -274,15 +320,30 @@ class FakeApp:
         return True
 
     def ImportTimelineFromFile(self, path):
-        base = self.current
+        base = FakeTimeline.last_export
         items = [FakeItem(i.name, i.start + self.shift, i.length, kind=i.kind) for i in base.items]
         created = FakeTimeline("import", items, "01:00:00:00")
         if not self.drop_mode:
             created.blobs = {start: blobs[0].hex() for (_, start), blobs in sr.read_timemaps(path).items()}
         self.timelines.append(created)
         self.current, self.page = created, "edit"
-        self.folder.clips += [FakeMedia(kind="Timeline"), FakeMedia(kind="Audio", name="song.mp3 import")]
+        created.song = FakeMedia(kind="Audio", name="song.mp3 import")
+        self.folder.clips += [FakeMedia(kind="Timeline"), created.song]
         return created
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_export_noise_is_ignored(self):
+        stamp = "LastModTime".encode("utf-16-be").hex() + "0000000400"
+        texts = [
+            f'<A DbId="{uid}"><Body>{body}</Body><DbSavedTime>{saved}</DbSavedTime><F>{stamp}{time}</F><In>5</In></A>'
+            for uid, body, saved, time in (
+                ("21a790f8-775e-4a18-ace5-26653c73a125", "81aa", "1", "00000001874333d0"),
+                ("0b3f2c11-1111-4222-8333-123456789abc", "81bb", "2", "000000018743bff1"),
+            )
+        ]
+        self.assertEqual(sr._stable_text(texts[0]), sr._stable_text(texts[1]))
+        self.assertIn("<In>5</In>", sr._stable_text(texts[0]))
 
 
 class RamperTests(unittest.TestCase):

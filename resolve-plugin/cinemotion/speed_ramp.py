@@ -11,7 +11,9 @@ timeline is verified and removed again if anything looks wrong.
 
 from __future__ import annotations
 
+import hashlib
 import html
+import math
 import os
 import re
 import shutil
@@ -24,10 +26,10 @@ from dataclasses import dataclass, field
 
 from .resolve_bridge import ResolveBridgeError, _call
 
-# Joe's bedroom whip from the 16444 Annie Dr edit, in frames at 24 fps.
+# Based on Joe's bedroom whip from the 16444 Annie Dr edit, in frames at 24 fps.
 BASE_FPS = 24.0
 OUT_BURST = 6
-OUT_TAIL = 2  # Joe ends the outgoing clip at 100% on purpose: it plays smoother.
+OUT_TAIL = 1  # Joe keeps one frame at 100% before the cut: it plays smoother.
 OUT_EASE = 34.875
 OUT_BURST_SOURCE = 78
 IN_BURST = 3
@@ -35,12 +37,18 @@ IN_EASE = 21.5
 IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
 
+FRAME_OPTIONS = {"outputType": "encodedString", "encodedImageFormat": "png", "maxDimension": 320}
 PLAYHEAD_ATTEMPTS = 10
 PLAYHEAD_WAIT = 0.1
 
-# Below these the whip still works but looks soft, so the user is asked first.
-OUT_SOFT_PERCENT = 800
-IN_SOFT_PERCENT = 1000
+# With less footage than this for the burst the whip works but looks soft, so
+# the user is asked first.
+OUT_SOFT_SOURCE = 48
+IN_SOFT_SOURCE = 30
+
+# Shortest bursts the position setting can reach, in frames.
+OUT_MIN_BURST = 2
+IN_MIN_BURST = 1
 
 # 1 puts the handles on the Retime Frame curve, 2 on the Retime Speed curve.
 MODE_RETIME_SPEED = 2
@@ -50,11 +58,38 @@ NO_HANDLES = (0.0, 0.0, 0.0, 0.0)
 _CLIP_RE = re.compile(r"<Sm2TiVideoClip\b.*?</Sm2TiVideoClip>", re.S)
 _NAME_RE = re.compile(r"<Name>([^<]*)</Name>")
 _START_RE = re.compile(r"<Start>(-?\d+)</Start>")
+_ID_RE = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+# Parts of a DRT that change on every export: IDs, save times, and grades, which
+# Resolve compresses differently each time.
+_VOLATILE_RES = (
+    _ID_RE,
+    re.compile(r"<Body>.*?</Body>", re.S),
+    re.compile(r"<(DbSavedTime|LastChangedTime|LastRenderedTime)>[^<]*</\1>"),
+    re.compile("LastModTime".encode("utf-16-be").hex() + r"0000000400[0-9a-f]{16}"),
+)
 _TIMEMAP_RE = re.compile(r"<MediaTimemapBA>([0-9a-fA-F]*)</MediaTimemapBA>")
 
 
 class SpeedRampError(ResolveBridgeError):
     pass
+
+
+@dataclass(frozen=True)
+class Adjust:
+    """Frames added to the default ramp of one clip.
+
+    A positive position moves the speed keyframe away from the cut, on either
+    side of it. A positive ease makes the speed change take longer.
+    """
+
+    position: int = 0
+    ease: int = 0
+
+
+@dataclass(frozen=True)
+class WhipSettings:
+    outgoing: Adjust = Adjust()
+    incoming: Adjust = Adjust()
 
 
 @dataclass(frozen=True)
@@ -64,6 +99,10 @@ class Curve:
     points: tuple
     percent: int
     soft: bool
+    ease: int = 0
+    used: Adjust = Adjust()
+    position_range: tuple = (0, 0)
+    ease_range: tuple = (0, 0)
 
 
 @dataclass(frozen=True)
@@ -94,6 +133,7 @@ class WhipPlan:
     in_clip: ClipInfo
     out_curve: Curve
     in_curve: Curve
+    settings: WhipSettings = WhipSettings()
 
     @property
     def warnings(self):
@@ -114,6 +154,7 @@ class WhipResult:
     original_name: str
     plans: list
     warnings: list = field(default_factory=list)
+    media: list = field(default_factory=list)
 
 
 # --- Curve math ---------------------------------------------------------------
@@ -122,19 +163,39 @@ def _scale(fps):
     return float(fps) / BASE_FPS
 
 
-def whip_out_curve(hidden, length, last_source, fps=BASE_FPS):
-    """100%, ease into a burst near the end, then two frames at 100%."""
+def _clamp(value, low, high):
+    return max(low, min(high, value))
+
+
+def _adjusted(default_burst, min_burst, default_ease, room, minimum, adjust):
+    """Apply the user's frames within what the clip allows.
+
+    ``room`` is the clip length shared by the burst and the 100% part.
+    """
+    position_range = (min(0, min_burst - default_burst), max(0, math.floor(room - minimum - default_burst)))
+    position = _clamp(adjust.position, *position_range)
+    burst = default_burst + position
+    normal = room - burst
+    base = min(default_ease, normal)
+    ease_range = (min(0, math.ceil(1 - base)), max(0, math.floor(normal - base)))
+    ease = _clamp(adjust.ease, *ease_range)
+    return burst, normal, base + ease, Adjust(position, ease), position_range, ease_range
+
+
+def whip_out_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
+    """100%, ease into a burst near the end, then one frame at 100%."""
     scale = _scale(fps)
-    burst = max(1, round(OUT_BURST * scale))
     tail = max(1, round(OUT_TAIL * scale))
-    normal = length - burst - tail
-    if normal < MIN_NORMAL * scale:
+    default_burst, minimum = max(1, round(OUT_BURST * scale)), MIN_NORMAL * scale
+    if length - tail - default_burst < minimum:
         raise SpeedRampError("The outgoing clip is too short on the timeline for a whip")
+    burst, normal, ease, used, position_range, ease_range = _adjusted(
+        default_burst, OUT_MIN_BURST, OUT_EASE * scale, length - tail, minimum, adjust
+    )
     key = hidden + normal
     burst_source = min(last_source - tail - key, round(OUT_BURST_SOURCE * scale))
     if burst_source <= burst:
         raise SpeedRampError("The outgoing clip has no spare footage after its out point")
-    ease = min(OUT_EASE * scale, normal)
     percent = round(burst_source / burst * 100)
     points = (
         (0, 0, None),
@@ -142,20 +203,22 @@ def whip_out_curve(hidden, length, last_source, fps=BASE_FPS):
         (key + burst, key + burst_source, NO_HANDLES),
         (key + burst + tail, key + burst_source + tail, NO_HANDLES),
     )
-    return Curve(points, percent, percent < OUT_SOFT_PERCENT)
+    soft = burst_source < OUT_SOFT_SOURCE * scale
+    return Curve(points, percent, soft, round(ease), used, position_range, ease_range)
 
 
-def whip_in_curve(hidden, length, last_source, fps=BASE_FPS):
+def whip_in_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
     """Start in a burst, then ease down to 100%."""
     scale = _scale(fps)
-    burst = max(1, round(IN_BURST * scale))
-    normal = length - burst
-    if normal < MIN_NORMAL * scale:
+    default_burst, minimum = max(1, round(IN_BURST * scale)), MIN_NORMAL * scale
+    if length - default_burst < minimum:
         raise SpeedRampError("The incoming clip is too short on the timeline for a whip")
+    burst, normal, ease, used, position_range, ease_range = _adjusted(
+        default_burst, IN_MIN_BURST, IN_EASE * scale, length, minimum, adjust
+    )
     burst_source = min(last_source - hidden - normal, round(IN_BURST_SOURCE * scale))
     if burst_source <= burst:
         raise SpeedRampError("The incoming clip has no spare footage after its out point")
-    ease = min(IN_EASE * scale, normal)
     percent = round(burst_source / burst * 100)
     points = [(0, 0, None)]
     if hidden:
@@ -163,7 +226,8 @@ def whip_in_curve(hidden, length, last_source, fps=BASE_FPS):
         points.append((hidden, hidden, NO_HANDLES))
     points.append((hidden + burst, hidden + burst_source, (-burst, -burst_source, ease, ease)))
     points.append((hidden + length, hidden + burst_source + normal, NO_HANDLES))
-    return Curve(tuple(points), percent, percent < IN_SOFT_PERCENT)
+    soft = burst_source < IN_SOFT_SOURCE * scale
+    return Curve(tuple(points), percent, soft, round(ease), used, position_range, ease_range)
 
 
 # --- DRT curve format ---------------------------------------------------------
@@ -237,6 +301,12 @@ def timemap_mode(data):
         return None
     index += len(marker)
     return struct.unpack(">I", data[index:index + 4])[0]
+
+
+def _stable_text(xml):
+    for pattern in _VOLATILE_RES:
+        xml = pattern.sub("", xml)
+    return xml
 
 
 def _clip_key(xml):
@@ -360,7 +430,7 @@ class SpeedRamper:
             name, int(item.GetStart()), int(item.GetDuration()), int(item.GetLeftOffset()), int(item.GetRightOffset())
         )
 
-    def plan(self, cut, timeline=None):
+    def plan(self, cut, timeline=None, settings=WhipSettings()):
         """Check both clips and work out their ramps without changing anything."""
         fps = self.timeline_fps(timeline or self.timeline())
         out_clip, in_clip = self.clip_info(cut.outgoing, fps), self.clip_info(cut.incoming, fps)
@@ -368,8 +438,9 @@ class SpeedRamper:
             cut,
             out_clip,
             in_clip,
-            whip_out_curve(out_clip.hidden, out_clip.length, out_clip.last_source_frame, fps),
-            whip_in_curve(in_clip.hidden, in_clip.length, in_clip.last_source_frame, fps),
+            whip_out_curve(out_clip.hidden, out_clip.length, out_clip.last_source_frame, fps, settings.outgoing),
+            whip_in_curve(in_clip.hidden, in_clip.length, in_clip.last_source_frame, fps, settings.incoming),
+            settings,
         )
 
     def _timelines(self):
@@ -407,8 +478,72 @@ class SpeedRamper:
             if [timemap_mode(blob) for blob in saved.get(key, [])] != [MODE_RETIME_SPEED]:
                 raise SpeedRampError(f"Resolve did not keep the eased ramp on {key[0]}")
 
-    def apply(self, plans):
-        """Add every planned whip in one new timeline; the original is kept."""
+    def fingerprint(self, timeline):
+        """Identify a timeline's content, to tell whether the user has edited it.
+
+        Combines the saved structure with one rendered frame per clip, which
+        shows grade changes. Returns None when the timeline cannot be read;
+        treat that as edited.
+        """
+        folder = tempfile.mkdtemp(prefix="cinemotion-ramp-")
+        try:
+            path = os.path.join(folder, "state.drt")
+            self._export(timeline, path)
+            digest = hashlib.sha256()
+            with zipfile.ZipFile(path) as archive:
+                texts = [_stable_text(archive.read(name).decode("utf-8")) for name in _sequence_names(archive)]
+            for text in sorted(texts):
+                digest.update(text.encode("utf-8"))
+            for frame in self._sample_frames(timeline):
+                image = timeline.ExportFrame(frame, dict(FRAME_OPTIONS))
+                if not image.get("success"):
+                    return None
+                digest.update(image["data"].encode("ascii"))
+            return digest.hexdigest()
+        except Exception:
+            return None
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    @staticmethod
+    def _sample_frames(timeline):
+        """The middle of every video clip, as offsets from the timeline start."""
+        start = int(timeline.GetStartFrame())
+        return sorted({
+            int(item.GetStart()) - start + int(item.GetDuration()) // 2
+            for track in range(1, int(timeline.GetTrackCount("video") or 0) + 1)
+            for item in timeline.GetItemListInTrack("video", track) or []
+            if item.GetType() != "transition"
+        })
+
+    def timeline_by_id(self, unique_id):
+        for timeline in self._timelines():
+            if timeline.GetUniqueId() == unique_id:
+                return timeline
+        return None
+
+    def view(self):
+        """Where the user is, to return to with ``show``."""
+        page = _call(self.resolve, "GetCurrentPage")
+        return page, _call(self.timeline(), "GetCurrentTimecode"), self.bridge.current_folder()
+
+    def show(self, timeline, view):
+        self._restore(timeline, *view)
+
+    def remove(self, timeline, media):
+        """Delete a whip timeline and the media Resolve imported just for it."""
+        if not _call(self.media_pool, "DeleteTimelines", [timeline]):
+            return False
+        unused = [clip for clip in media if str((_call(clip, "GetClipProperty") or {}).get("Usage")) == "0"]
+        if unused:
+            _call(self.media_pool, "DeleteClips", unused)
+        return True
+
+    def apply(self, plans, source_timeline=None):
+        """Add every planned whip in one new timeline; the original is kept.
+
+        ``source_timeline`` builds from another timeline than the open one.
+        """
         plans = list(plans)
         if not plans:
             raise SpeedRampError("Choose at least one cut")
@@ -420,12 +555,13 @@ class SpeedRamper:
                     raise SpeedRampError(f"{clip.name} is part of two whips. Leave a clip between them")
                 curves[key] = curve
 
-        original = self.timeline()
+        viewed = self.timeline()
+        original = source_timeline or viewed
         original_name = original.GetName()
         layout = self._layout(original)
         fps = self.timeline_fps(original)
         page = _call(self.resolve, "GetCurrentPage")
-        timecode = _call(original, "GetCurrentTimecode")
+        timecode = _call(viewed, "GetCurrentTimecode")
         previous_folder = self.bridge.current_folder()
         known = {timeline.GetUniqueId() for timeline in self._timelines()}
         media_before = self._media_ids(previous_folder)
@@ -447,12 +583,12 @@ class SpeedRamper:
                 name = created.GetName()
         except Exception:
             if created:
-                _call(self.project, "SetCurrentTimeline", original)
+                _call(self.project, "SetCurrentTimeline", viewed)
                 _call(self.media_pool, "DeleteTimelines", [created])
                 extra = self._extra_media(previous_folder, media_before)
                 if extra:
                     _call(self.media_pool, "DeleteClips", extra)
-            self._restore(original, page, timecode, previous_folder)
+            self._restore(viewed, page, timecode, previous_folder)
             raise
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -463,7 +599,7 @@ class SpeedRamper:
         if extra:
             names = ", ".join(clip.GetName() for clip in extra)
             warnings.append(f"Resolve added {names} to the Media Pool. Keep it: the new timeline uses it")
-        return WhipResult(created, name, original_name, plans, warnings)
+        return WhipResult(created, name, original_name, plans, warnings, extra)
 
     def _restore(self, timeline, page, timecode, folder):
         _call(self.project, "SetCurrentTimeline", timeline)

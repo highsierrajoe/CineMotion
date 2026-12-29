@@ -80,6 +80,15 @@ The **Speed Ramps** tab adds eased "whip" ramps across a cut, on the Cut or Edit
 2. Click **Apply Whips**. To do several cuts at once, click **Add to List** at each cut first.
 3. The whips go into a new timeline, and the original is kept.
 
+**Adjust** changes each side of the whip by whole frames, on top of the default ramp (0):
+
+- **Keyframe**: `+` moves the speed keyframe farther from the cut for a longer, slower burst; `-` moves it closer for a shorter, faster one.
+- **Ease**: `+` makes the speed change take longer; `-` makes it snappier.
+
+The tab shows the resulting speeds and says when a clip has no room for the full amount. Settings are remembered, and each cut on the list keeps its own.
+
+**Redo Last Whip** rebuilds the last whip timeline from the original with the current settings, changing the whip nearest the playhead. It replaces the last timeline only if nothing in it has changed since; otherwise both are kept.
+
 The engine is `cinemotion/speed_ramp.py`, and `cinemotion/ramp_panel.py` holds the tab's state.
 
 - `SpeedRamper(bridge).nearest_cut()` finds the straight cut closest to the playhead, on the Cut or Edit page. `plan(cut)` checks both clips and warns when there is too little spare footage. `apply([plan, ...])` adds one or more whips.
