@@ -38,8 +38,7 @@ class PlacedWhip:
     name: str
     infos: tuple
     settings: object
-    compound_id: str = ""
-    look: str = ""
+    placed: dict = field(default_factory=dict)  # compound id -> look, for each version placed
 
     @property
     def length(self):
@@ -102,7 +101,7 @@ class InPlaceRamper(SpeedRamper):
         """The whip as one compound clip, or as two clips once decomposed."""
         for item in timeline.GetItemListInTrack("video", whip.track) or []:
             media = _call(item, "GetMediaPoolItem")
-            if media and _call(media, "GetUniqueId") == whip.compound_id:
+            if media and _call(media, "GetUniqueId") in whip.placed:
                 if (int(item.GetStart()), int(item.GetDuration())) == (whip.start, whip.length):
                     return [item]
         return self._clips_of(timeline, whip)
@@ -215,10 +214,9 @@ class InPlaceRamper(SpeedRamper):
         }])
         if not placed or not placed[0]:
             raise SpeedRampError("Resolve could not place the whip")
-        whip.compound_id = media.GetUniqueId()
+        whip.placed[media.GetUniqueId()] = look
         if not self._placed_items(timeline, whip) or self.look(timeline, whip) != look:
             raise SpeedRampError("The placed whip did not match")
-        whip.look = look
 
     def _clear_span(self, timeline, whip):
         items = [
@@ -368,16 +366,20 @@ class InPlaceRamper(SpeedRamper):
         if unused:
             _call(self.media_pool, "DeleteClips", unused)
 
-    # --- Redo and undo ----------------------------------------------------
+    # --- Redo ----------------------------------------------------
 
     def present(self, timeline, whip):
-        return bool(self._placed_items(timeline, whip))
+        """False once the user has undone, moved or removed the whip."""
+        items = self._placed_items(timeline, whip) or []
+        if len(items) == 1:
+            return True
+        # Two clips are a decomposed whip only if they still have their ramps.
+        speeds = [float((_call(item, "GetSpeed") or {}).get("Percentage", 100.0)) for item in items]
+        return any(abs(speed - 100.0) > 0.01 for speed in speeds)
 
     def changed(self, timeline, whip):
         """True when the user has altered a whip since it was placed."""
-        if not self._placed_items(timeline, whip):
-            raise SpeedRampError("This whip has been moved, trimmed or removed, so it can't be changed from here")
-        return self.look(timeline, whip) != whip.look
+        return self.look(timeline, whip) not in whip.placed.values()
 
     def _open_run(self, run):
         timeline = self.timeline()
@@ -394,7 +396,6 @@ class InPlaceRamper(SpeedRamper):
         timeline = self._open_run(run)
         plan = self.replan(run, whip, settings)
         view = self.view()
-        old = self._media_of(whip)
         try:
             built = self.build(run.source, run.layout, self._curves([plan]), [whip], run.fps)
             self._make_current(timeline)
@@ -405,32 +406,12 @@ class InPlaceRamper(SpeedRamper):
                 run.whips.remove(whip)
                 raise
             finally:
-                self._drop_unused(old + [built[0][0]])
+                # Only the new one: Command-Z may still need the version it replaced.
+                self._drop_unused([built[0][0]])
             whip.settings = settings
         finally:
             self.show(timeline, view)
         return plan
-
-    def undo_in_place(self, run, whip):
-        """Put back the original clips of one whip."""
-        timeline = self._open_run(run)
-        self.changed(timeline, whip)
-        view = self.view()
-        old = self._media_of(whip)
-        try:
-            self.restore_originals(timeline, run, [whip])
-        except SpeedRampError as error:
-            raise SpeedRampError(f"{error}. Your backup is {run.backup}") from error
-        finally:
-            self._drop_unused(old)
-            self.show(timeline, view)
-        run.whips.remove(whip)
-
-    def _media_of(self, whip):
-        return [
-            clip for clip in _call(self._bin(WHIP_BIN), "GetClipList") or []
-            if _call(clip, "GetUniqueId") == whip.compound_id
-        ]
 
     @staticmethod
     def forget(run):

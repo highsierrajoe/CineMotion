@@ -1529,7 +1529,6 @@ def build_ramps_page(ui):
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
             ui.Button({"ID": "RampRedo", "Text": "Redo Whip"}),
-            ui.Button({"ID": "RampUndo", "Text": "Undo Whip"}),
             ui.Button({"ID": "RampClose", "Text": "Close"}),
         ]),
     ])
@@ -2779,14 +2778,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ramp_typed()
         ramp_action(run, target="RampStatus")
 
-    def ramp_undo(_event=None):
-        def run():
-            message = ramp_panel.undo()
-            log(message)
-            return message
-
-        ramp_action(run, target="RampStatus")
-
     def ramp_mode(_event=None):
         persist()
         ramp_action(ramp_panel.check)
@@ -2845,7 +2836,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("RampClear", ramp_clear),
         ("RampApply", ramp_apply),
         ("RampRedo", ramp_redo),
-        ("RampUndo", ramp_undo),
         ("RampInPlace", ramp_mode),
         ("RampReset", ramp_reset),
         *((f"{field}Down", ramp_step(index, -1)) for index, field in enumerate(RAMP_FIELDS)),

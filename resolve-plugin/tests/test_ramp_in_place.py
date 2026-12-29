@@ -301,48 +301,13 @@ class InPlaceTests(unittest.TestCase):
         self.assertEqual([entry[0] for entry in self.layout()], ["Whip a", "Whip c"])
         self.assertEqual([timeline.name for timeline in self.app.timelines], ["Edit", "Edit (before whips)"])
 
-    def test_undo_brings_back_clips_grade_and_link(self):
-        before = self.layout()
-        self.panel.apply()
-        self.assertIn("Your original clips are back", self.panel.undo())
-        self.assertEqual(self.layout(), before)
-        self.assertEqual(self.bin(WHIP_BIN), [])
-        restored = self.app.main.GetItemListInTrack("video", 1)[1]
-        self.assertEqual([item.GetName() for item in restored.linked], ["b-audio"])
-        with self.assertRaisesRegex(sr.SpeedRampError, "no whip to undo"):
-            self.panel.undo()
-
-    def test_redo_uses_the_new_settings_and_leaves_one_compound(self):
+    def test_redo_uses_the_new_settings_and_keeps_the_old_version_for_command_z(self):
         self.panel.apply()
         self.panel.settings = settings_from_values([4, 0, 0, 0])
         self.assertIn("Click Redo Whip", self.panel.check())
         self.assertIn("Redid 01:00:02:00  a → b", self.panel.redo())
-        self.assertEqual(len(self.bin(WHIP_BIN)), 1)
+        self.assertEqual(len(self.bin(WHIP_BIN)), 2)
         self.assertEqual(len(self.layout()), 3)
-
-    def test_redo_and_undo_ask_before_replacing_changes(self):
-        for action in (self.panel.redo, self.panel.undo):
-            with self.subTest(action=action.__name__):
-                if not self.panel._runs:
-                    self.panel.apply()
-                whip = self.app.main.GetItemListInTrack("video", 1)[0]
-                whip.inside = (*whip.inside, ("handle", "moved", None))
-                self.assertIn("again", action())
-                self.assertEqual(self.app.main.GetItemListInTrack("video", 1)[0], whip)
-                self.assertNotIn("again", action())
-
-    def test_undo_works_after_decompose(self):
-        before = self.layout()
-        self.panel.apply()
-        whip = self.app.main.GetItemListInTrack("video", 1)[0]
-        blobs = [blob for _, _, blob in whip.inside]
-        self.app.main.DeleteClips([whip], False)
-        self.app.main.items += [item.copy() for item in self.app.original[:2]]
-        self.app.main.blobs = {86400: blobs[0], 86448: blobs[1]}
-        self.assertFalse(InPlaceRamper(ResolveBridge(self.app)).changed(self.app.main, self.panel._runs[0].whips[0]))
-        self.app.main.blobs = {}
-        self.panel.undo()
-        self.assertEqual(self.layout(), before)
 
     def test_failed_placement_puts_the_originals_back(self):
         before = self.layout()
@@ -369,11 +334,50 @@ class InPlaceTests(unittest.TestCase):
         self.assertEqual(self.layout(), before)
         self.assertEqual(len(self.app.timelines), 1)
 
-    def test_moved_whips_are_left_alone(self):
+    def command_z(self, items):
+        self.app.main.items = items
+
+    def test_redo_asks_before_replacing_changes(self):
         self.panel.apply()
-        self.app.main.GetItemListInTrack("video", 1)[0].start += 5
-        with self.assertRaisesRegex(sr.SpeedRampError, "moved, trimmed or removed"):
-            self.panel.undo()
+        whip = self.app.main.GetItemListInTrack("video", 1)[0]
+        whip.inside = (*whip.inside, ("handle", "moved", None))
+        self.assertIn("again", self.panel.redo())
+        self.assertIn(whip, self.app.main.items)
+        self.assertNotIn("again", self.panel.redo())
+        self.assertNotIn(whip, self.app.main.items)
+
+    def test_redo_works_after_decompose(self):
+        self.panel.apply()
+        whip = self.app.main.GetItemListInTrack("video", 1)[0]
+        blobs = [blob for _, _, blob in whip.inside]
+        self.app.main.DeleteClips([whip], False)
+        clips = [item.copy() for item in self.app.original[:2]]
+        for clip in clips:
+            clip.speed = 492.0
+        self.app.main.items += clips
+        self.app.main.blobs = {86400: blobs[0], 86448: blobs[1]}
+        self.assertIn("Redid", self.panel.redo())
+        self.assertEqual(self.layout()[0][:3], ("Whip a", 86400, 96))
+
+    def test_whip_removed_with_command_z_is_forgotten(self):
+        before = list(self.app.main.items)
+        self.panel.apply()
+        self.command_z(before)
+        self.assertNotIn("Redo Whip", self.panel.check())
+        with self.assertRaisesRegex(sr.SpeedRampError, "no whip to redo"):
+            self.panel.redo()
+        for _ in range(2):
+            self.panel.apply()
+            self.assertIn("Redid", self.panel.redo())
+            self.command_z(before)
+
+    def test_redo_works_after_undoing_a_redo(self):
+        self.panel.apply()
+        first = list(self.app.main.items)
+        self.panel.settings = settings_from_values([4, 0, 0, 0])
+        self.panel.redo()
+        self.command_z(first)
+        self.assertIn("Redid", self.panel.redo())
 
 
 if __name__ == "__main__":

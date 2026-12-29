@@ -151,9 +151,14 @@ class RampPanel:
         return None
 
     def _nearest_placed(self, ramper, timeline):
-        """The whip on this timeline nearest the playhead: (run, whip) or None."""
+        """The whip on this timeline nearest the playhead: (run, whip) or None.
+
+        Whips the user has undone are skipped, and the newest wins at the same cut.
+        """
         placed = [
-            (run, whip) for run in self._runs if run.timeline_id == timeline.GetUniqueId() for whip in run.whips
+            (run, whip)
+            for run in reversed(self._runs) if run.timeline_id == timeline.GetUniqueId()
+            for whip in run.whips if ramper.present(timeline, whip)
         ]
         if not placed:
             return None
@@ -174,11 +179,11 @@ class RampPanel:
             return None
         run, whip = nearest
         playhead = ramper.bridge.playhead_frame(timeline)
-        if not whip.start <= playhead <= whip.start + whip.length or not ramper.present(timeline, whip):
+        if not whip.start <= playhead <= whip.start + whip.length:
             return None
         plan = ramper.replan(run, whip, self.settings)
         text = "\n".join([self._placed_label(timeline, run, whip), *self._details(plan)])
-        return f"{text}\nClick Redo Whip to use these settings, or Undo Whip for the original clips."
+        return f"{text}\nClick Redo Whip to use these settings."
 
     def check(self):
         preview = self._preview_placed() or self._preview_redo()
@@ -276,29 +281,14 @@ class RampPanel:
             lines.append("The clips' audio stayed in place but is no longer linked to them.")
         return "\n".join(lines)
 
-    def _confirm(self, action, ramper, timeline, whip):
+    def _confirm(self, ramper, timeline, whip):
         """Ask for a second click before replacing something the user changed."""
-        key = (action, whip.compound_id)
+        key = (whip.start, len(whip.placed))
         if ramper.changed(timeline, whip) and self._confirmed != key:
             self._confirmed = key
             return False
         self._confirmed = None
         return True
-
-    def undo(self):
-        """Put back the original clips of the whip nearest the playhead."""
-        ramper = self._ramper()
-        timeline = ramper.timeline()
-        nearest = self._nearest_placed(ramper, timeline)
-        if not nearest:
-            raise SpeedRampError("There is no whip to undo on this timeline since CineMotion was opened")
-        run, whip = nearest
-        label = self._placed_label(timeline, run, whip)
-        if not self._confirm("undo", ramper, timeline, whip):
-            return f"{label}\nYou changed this whip. Click Undo Whip again to replace it with the original clips."
-        ramper.undo_in_place(run, whip)
-        self._tidy()
-        return f"Your original clips are back: {label}"
 
     def _tidy(self):
         for run in [run for run in self._runs if not run.whips]:
@@ -306,7 +296,7 @@ class RampPanel:
             self._runs.remove(run)
 
     def close(self):
-        """Drop the saved timelines used by Redo and Undo."""
+        """Drop the saved timelines used by Redo."""
         for run in self._runs:
             InPlaceRamper.forget(run)
         self._runs = []
@@ -319,7 +309,7 @@ class RampPanel:
         if nearest:
             run, whip = nearest
             label = self._placed_label(timeline, run, whip)
-            if not self._confirm("redo", ramper, timeline, whip):
+            if not self._confirm(ramper, timeline, whip):
                 return f"{label}\nYou changed this whip. Click Redo Whip again to replace it, including your changes."
             try:
                 plan = ramper.redo_in_place(run, whip, self.settings)

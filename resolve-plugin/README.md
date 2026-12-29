@@ -81,7 +81,7 @@ The **Speed Ramps** tab adds eased "whip" ramps across a cut, on the Cut or Edit
 3. Each whip replaces its two clips on the open timeline as one compound clip. Nothing else moves. The untouched timeline is copied once to the **Whip Backups** bin.
 4. To see or adjust the speed handles, go to the Edit page, select the whip and choose **Clip > Decompose in Place**. That gives two normal clips with their ramps.
 
-If the clips have linked audio, it stays where it is but is no longer linked. **Undo Whip** links it again.
+If the clips have linked audio, it stays where it is but is no longer linked. Undo links it again.
 
 Turn off **Keep on this timeline** to put the whips in a new timeline instead. Use that when a clip touches a transition, because a whip on the open timeline would lose it.
 
@@ -92,7 +92,9 @@ Turn off **Keep on this timeline** to put the whips in a new timeline instead. U
 
 The tab shows the resulting speeds and says when a clip has no room for the full amount. Settings are remembered, and each cut on the list keeps its own.
 
-**Redo Whip** rebuilds the whip nearest the playhead with the current settings. **Undo Whip** puts its original clips back. Both ask for a second click if you changed the whip after it was added, and both work only until CineMotion is closed. After that, use the backup timeline.
+**Redo Whip** rebuilds the whip nearest the playhead with the current settings. It asks for a second click if you changed the whip after it was added, and it works only until CineMotion is closed.
+
+To remove a whip, use Resolve's own undo (Command-Z, a few times), or go back to the backup timeline.
 
 For whips in a new timeline, **Redo Whip** rebuilds that timeline. It replaces the last one only if nothing in it has changed since; otherwise both are kept.
 
