@@ -17,6 +17,7 @@ import re
 import shutil
 import struct
 import tempfile
+import time
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -33,6 +34,9 @@ IN_BURST = 3
 IN_EASE = 21.5
 IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
+
+PLAYHEAD_ATTEMPTS = 10
+PLAYHEAD_WAIT = 0.1
 
 # Below these the whip still works but looks soft, so the user is asked first.
 OUT_SOFT_PERCENT = 800
@@ -176,10 +180,10 @@ def _varint(value):
 
 def encode_keyframes(points, fps):
     out = b""
-    for time, source, handles in points:
+    for moment, source, handles in points:
         body = b""
-        if time:
-            body += b"\x09" + struct.pack("<d", time / fps)
+        if moment:
+            body += b"\x09" + struct.pack("<d", moment / fps)
         if source:
             body += b"\x11" + struct.pack("<d", source / fps)
         if handles is not None:
@@ -198,15 +202,26 @@ def _sized(data):
     return struct.pack(">I", len(data)) + data
 
 
-def encode_timemap(points, fps):
-    """Serialize a curve the way Resolve stores it in ``MediaTimemapBA``."""
+def plain_source_end(blob):
+    """Seconds of source stored on a clip without a speed change."""
+    if len(blob) != PLAIN_TIMEMAP_BYTES or blob[0] != 2:
+        return None
+    return struct.unpack(">d", blob[1:])[0]
+
+
+def encode_timemap(points, fps, source_end):
+    """Serialize a curve the way Resolve stores it in ``MediaTimemapBA``.
+
+    ``source_end`` is the end of the media in seconds. With any other value
+    Resolve quietly drops the ease.
+    """
     entries = [
         _entry("YMin", 6, struct.pack(">d", -1.0)),
         _entry("YMax", 6, struct.pack(">d", -1.0)),
         _entry("XMax", 6, struct.pack(">d", points[-1][0] / fps)),
         _entry("UniqueId", 10, _sized(str(uuid.uuid4()).encode("utf-16-be"))),
         _entry("Mode", 2, struct.pack(">I", MODE_RETIME_SPEED)),
-        _entry("LastValidYOffset", 6, struct.pack(">d", points[-1][1] / fps)),
+        _entry("LastValidYOffset", 6, struct.pack(">d", source_end)),
         # 0x80 marks uncompressed data; Resolve writes 0x81 plus zstd.
         _entry("KeyframesBA", 12, _sized(b"\x80" + encode_keyframes(points, fps))),
         _entry("DbType", 10, _sized("Sm2TimeMap".encode("utf-16-be"))),
@@ -254,7 +269,7 @@ def patch_drt(source, dest, curves, fps):
         blobs = existing.get(key, [])
         if len(blobs) != 1:
             raise SpeedRampError(f"Could not identify {key[0]} in the exported timeline")
-        if len(blobs[0]) > PLAIN_TIMEMAP_BYTES:
+        if plain_source_end(blobs[0]) is None:
             raise SpeedRampError(f"{key[0]} already has a speed change. Reset its speed first")
 
     def replace(match):
@@ -262,7 +277,8 @@ def patch_drt(source, dest, curves, fps):
         curve = curves.get(_clip_key(xml))
         if curve is None:
             return xml
-        blob = encode_timemap(curve.points, fps).hex()
+        plain = bytes.fromhex(_TIMEMAP_RE.search(xml).group(1))
+        blob = encode_timemap(curve.points, fps, plain_source_end(plain)).hex()
         return _TIMEMAP_RE.sub(f"<MediaTimemapBA>{blob}</MediaTimemapBA>", xml, count=1)
 
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
@@ -451,8 +467,12 @@ class SpeedRamper:
         # Importing a timeline can move Resolve to the Edit page.
         if page:
             _call(self.resolve, "OpenPage", page)
-        if timecode:
+        # Right after a timeline switch Resolve can ignore the playhead position.
+        for _attempt in range(PLAYHEAD_ATTEMPTS):
+            if not timecode or _call(timeline, "GetCurrentTimecode") == timecode:
+                break
             _call(timeline, "SetCurrentTimecode", timecode)
+            time.sleep(PLAYHEAD_WAIT)
 
     @staticmethod
     def _media_ids(folder):

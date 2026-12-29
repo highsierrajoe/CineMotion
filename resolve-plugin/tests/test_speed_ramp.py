@@ -82,11 +82,24 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(sr.encode_keyframes(points, 24).hex(), expected)
 
     def test_timemap_is_retime_speed_and_uncompressed(self):
-        blob = sr.encode_timemap(sr.whip_out_curve(0, 48, 120).points, 24)
+        blob = sr.encode_timemap(sr.whip_out_curve(0, 48, 120).points, 24, 5.0)
         self.assertEqual(sr.timemap_mode(blob), 2)
         self.assertEqual(struct.unpack(">II", blob[:8]), (1, 8))
         self.assertIn(b"\x80" + sr.encode_keyframes(sr.whip_out_curve(0, 48, 120).points, 24), blob)
         self.assertIsNone(sr.timemap_mode(bytes.fromhex(PLAIN)))
+
+    def test_curve_that_stops_early_keeps_the_media_end(self):
+        # Resolve drops the ease when this is the end of the curve instead.
+        curve = sr.whip_out_curve(0, 35, 120)
+        self.assertLess(curve.points[-1][1], 120)
+        with tempfile.TemporaryDirectory() as folder:
+            source, dest = os.path.join(folder, "a.drt"), os.path.join(folder, "b.drt")
+            write_drt(source, [("A", 0)])
+            sr.patch_drt(source, dest, {("A", 0): curve}, 24)
+            blob = sr.read_timemaps(dest)[("A", 0)][0]
+        key = "LastValidYOffset".encode("utf-16-be")
+        index = blob.index(key) + len(key) + 5
+        self.assertEqual(struct.unpack(">d", blob[index:index + 8])[0], 5.0)
 
     def test_patch_changes_only_the_chosen_clips(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -104,7 +117,7 @@ class FormatTests(unittest.TestCase):
         curve = sr.whip_out_curve(0, 48, 120)
         with tempfile.TemporaryDirectory() as folder:
             source, dest = os.path.join(folder, "a.drt"), os.path.join(folder, "b.drt")
-            write_drt(source, [("A", 0), ("A", 0), ("R", 48, sr.encode_timemap(curve.points, 24).hex())])
+            write_drt(source, [("A", 0), ("A", 0), ("R", 48, sr.encode_timemap(curve.points, 24, 5.0).hex())])
             for key, message in ((("X", 0), "identify"), (("A", 0), "identify"), (("R", 48), "already has")):
                 with self.assertRaisesRegex(sr.SpeedRampError, message):
                     sr.patch_drt(source, dest, {key: curve}, 24)
