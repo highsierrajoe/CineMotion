@@ -19,6 +19,7 @@ from cinemotion.ui import (
     WINDOW_MIN_SIZE,
     WINDOW_STYLESHEET,
     apply_effects_thumb_mode,
+    in_out_thumb_texts,
     apply_window_layout,
     build_batch_page,
     build_camera_page,
@@ -255,6 +256,13 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(stack.CurrentIndex, THUMB_STACK_SINGLE)
         self.assertEqual(apply_effects_thumb_mode(items, WORKFLOW_VIDEO_EFFECT), THUMB_STACK_DUAL)
         self.assertEqual(stack.CurrentIndex, THUMB_STACK_DUAL)
+        for workflow in (WORKFLOW_IMAGE_MOVE_EFFECT, WORKFLOW_STATIC_EFFECT):
+            self.assertEqual(in_out_thumb_texts(None, None, workflow), ("Source", ""))
+            in_text, out_text = in_out_thumb_texts("/tmp/a.png", None, workflow)
+            self.assertIn("a.png", in_text)
+            self.assertEqual(out_text, "")
+        self.assertEqual(in_out_thumb_texts(None, None, WORKFLOW_VIDEO_EFFECT), ("In", "Out"))
+        self.assertIn("b.png", in_out_thumb_texts("/tmp/a.png", "/tmp/b.png", WORKFLOW_VIDEO_EFFECT)[1])
         source = inspect.getsource(run_ui)
         self.assertIn("apply_effects_thumb_mode", source)
         self.assertNotIn("SetIn", source)
