@@ -115,8 +115,11 @@ class RampPanelTests(unittest.TestCase):
         self.assertIn("Now in: Edit whip", message)
         self.assertEqual([timeline.name for timeline in self.app.timelines], ["Edit", "Edit whip"])
         self.assertIs(self.app.current, self.app.timelines[1])
+        self.assertEqual(self.app.page, "cut")
         self.panel.redo()
         self.assertEqual(len(self.app.timelines), 2)
+        songs = [clip for clip in self.app.folder.clips if clip.kind == "Audio"]
+        self.assertEqual([song.usage for song in songs], ["1"])
 
     def test_redo_keeps_a_timeline_the_user_edited(self):
         self.panel.apply()

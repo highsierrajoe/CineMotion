@@ -154,6 +154,7 @@ class WhipResult:
     original_name: str
     plans: list
     warnings: list = field(default_factory=list)
+    media: list = field(default_factory=list)
 
 
 # --- Curve math ---------------------------------------------------------------
@@ -521,6 +522,23 @@ class SpeedRamper:
                 return timeline
         return None
 
+    def view(self):
+        """Where the user is, to return to with ``show``."""
+        page = _call(self.resolve, "GetCurrentPage")
+        return page, _call(self.timeline(), "GetCurrentTimecode"), self.bridge.current_folder()
+
+    def show(self, timeline, view):
+        self._restore(timeline, *view)
+
+    def remove(self, timeline, media):
+        """Delete a whip timeline and the media Resolve imported just for it."""
+        if not _call(self.media_pool, "DeleteTimelines", [timeline]):
+            return False
+        unused = [clip for clip in media if str((_call(clip, "GetClipProperty") or {}).get("Usage")) == "0"]
+        if unused:
+            _call(self.media_pool, "DeleteClips", unused)
+        return True
+
     def apply(self, plans, source_timeline=None):
         """Add every planned whip in one new timeline; the original is kept.
 
@@ -581,7 +599,7 @@ class SpeedRamper:
         if extra:
             names = ", ".join(clip.GetName() for clip in extra)
             warnings.append(f"Resolve added {names} to the Media Pool. Keep it: the new timeline uses it")
-        return WhipResult(created, name, original_name, plans, warnings)
+        return WhipResult(created, name, original_name, plans, warnings, extra)
 
     def _restore(self, timeline, page, timecode, folder):
         _call(self.project, "SetCurrentTimeline", timeline)

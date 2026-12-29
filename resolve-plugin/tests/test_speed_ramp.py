@@ -163,10 +163,10 @@ class FormatTests(unittest.TestCase):
 
 class FakeMedia:
     def __init__(self, fps=24.0, kind="Video", name="media"):
-        self.fps, self.kind, self.name = fps, kind, name
+        self.fps, self.kind, self.name, self.usage = fps, kind, name, "1"
 
     def GetClipProperty(self):
-        return {"FPS": self.fps, "Type": self.kind}
+        return {"FPS": self.fps, "Type": self.kind, "Usage": self.usage}
 
     def GetUniqueId(self):
         return id(self)
@@ -309,6 +309,10 @@ class FakeApp:
 
     def DeleteTimelines(self, timelines):
         self.timelines = [timeline for timeline in self.timelines if timeline not in timelines]
+        self.page = "edit"
+        for timeline in timelines:
+            if getattr(timeline, "song", None):
+                timeline.song.usage = "0"
         return True
 
     def DeleteClips(self, clips):
@@ -323,7 +327,8 @@ class FakeApp:
             created.blobs = {start: blobs[0].hex() for (_, start), blobs in sr.read_timemaps(path).items()}
         self.timelines.append(created)
         self.current, self.page = created, "edit"
-        self.folder.clips += [FakeMedia(kind="Timeline"), FakeMedia(kind="Audio", name="song.mp3 import")]
+        created.song = FakeMedia(kind="Audio", name="song.mp3 import")
+        self.folder.clips += [FakeMedia(kind="Timeline"), created.song]
         return created
 
 

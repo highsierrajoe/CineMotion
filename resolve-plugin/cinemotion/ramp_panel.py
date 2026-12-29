@@ -54,6 +54,7 @@ class LastRun:
     created_id: str
     fingerprint: str
     cuts: list
+    media: list
 
 
 class RampPanel:
@@ -167,7 +168,8 @@ class RampPanel:
 
     def _remember(self, ramper, original, result, cuts):
         created_id = result.timeline.GetUniqueId()
-        self._last = LastRun(original.GetUniqueId(), created_id, ramper.fingerprint(result.timeline), cuts)
+        fingerprint = ramper.fingerprint(result.timeline)
+        self._last = LastRun(original.GetUniqueId(), created_id, fingerprint, cuts, result.media)
         self._timeline_id, self._cuts, self._shown = created_id, [], None
 
     def apply(self):
@@ -210,6 +212,7 @@ class RampPanel:
             raise SpeedRampError("There is no whip to redo yet. Click Apply Whips first")
         if ramper.timeline().GetUniqueId() != last.created_id:
             raise SpeedRampError(f"Open {previous.GetName()} first, then click Redo Last Whip")
+        view = ramper.view()
         playhead = ramper.bridge.playhead_frame(previous)
         chosen = min(last.cuts, key=lambda saved: abs(saved.key[1] - playhead))
         cuts = [
@@ -224,8 +227,9 @@ class RampPanel:
         name = result.name
         if edited:
             lines.append(f"Kept {previous_name} because you changed it after the whip was added.")
-        elif _call(ramper.media_pool, "DeleteTimelines", [previous]):
+        elif ramper.remove(previous, last.media):
             if _call(result.timeline, "SetName", previous_name):
                 name = previous_name
+        ramper.show(result.timeline, view)
         lines.insert(1, f"Now in: {name}")
         return "\n".join(lines + [f"Note: {warning}" for warning in result.warnings])
