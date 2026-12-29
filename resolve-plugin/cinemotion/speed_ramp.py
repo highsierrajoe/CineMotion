@@ -449,6 +449,9 @@ class SpeedRamper:
             if created:
                 _call(self.project, "SetCurrentTimeline", original)
                 _call(self.media_pool, "DeleteTimelines", [created])
+                extra = self._extra_media(previous_folder, media_before)
+                if extra:
+                    _call(self.media_pool, "DeleteClips", extra)
             self._restore(original, page, timecode, previous_folder)
             raise
         finally:
@@ -458,7 +461,7 @@ class SpeedRamper:
         warnings = [warning for plan in plans for warning in plan.warnings]
         extra = self._extra_media(previous_folder, media_before)
         if extra:
-            warnings.append("Resolve added a second copy to the Media Pool: " + ", ".join(extra))
+            warnings.append("Resolve added a second copy to the Media Pool: " + ", ".join(clip.GetName() for clip in extra))
         return WhipResult(created, name, original_name, plans, warnings)
 
     def _restore(self, timeline, page, timecode, folder):
@@ -481,7 +484,7 @@ class SpeedRamper:
     @staticmethod
     def _extra_media(folder, before):
         return [
-            clip.GetName()
+            clip
             for clip in _call(folder, "GetClipList") or []
             if _call(clip, "GetUniqueId") not in before
             and str((_call(clip, "GetClipProperty") or {}).get("Type") or "") != "Timeline"

@@ -269,6 +269,10 @@ class FakeApp:
         self.timelines = [timeline for timeline in self.timelines if timeline not in timelines]
         return True
 
+    def DeleteClips(self, clips):
+        self.folder.clips = [clip for clip in self.folder.clips if clip not in clips]
+        return True
+
     def ImportTimelineFromFile(self, path):
         base = self.current
         items = [FakeItem(i.name, i.start + self.shift, i.length, kind=i.kind) for i in base.items]
@@ -330,6 +334,7 @@ class RamperTests(unittest.TestCase):
             self.assertEqual(self.app.timelines, [self.timeline])
             self.assertIs(self.app.current, self.timeline)
             self.assertEqual(self.app.page, "cut")
+            self.assertNotIn("song.mp3 import", [clip.name for clip in self.app.folder.clips])
 
     def test_plan_warns_about_short_clips_and_refuses_unsupported_ones(self):
         self.items[0].spare = 25

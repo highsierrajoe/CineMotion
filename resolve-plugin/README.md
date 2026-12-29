@@ -72,6 +72,16 @@ Resolve 21.2 can execute menu scripts without defining `__file__` or `__name__ =
 - Generated clips are saved under unique names such as `DSC05560-camera-dolly-forward-123345.mp4`. Existing files are never overwritten, which avoids Resolve decoder crashes when a clip is still open in the Media Pool.
 - Before import, the plugin remuxes Kling MP4s to video-only with `ffmpeg` so Resolve does not try to decode Kling's empty or malformed AAC track. If `ffmpeg` is missing, the original file is imported and a warning is written to the Log.
 
+## Speed-ramp engine
+
+`cinemotion/speed_ramp.py` adds eased "whip" ramps across a cut. It has no button in the plugin window yet.
+
+- `SpeedRamper(bridge).nearest_cut()` finds the straight cut closest to the playhead, on the Cut or Edit page. `plan(cut)` checks both clips and warns when there is too little spare footage. `apply([plan, ...])` adds one or more whips.
+- Each run creates one new timeline named `<timeline> whip` and never changes the original. The ramps are native Resolve keyframes with ease handles on the Retime Speed curve.
+- Clips need to match the timeline frame rate and have no speed change yet. Use clips of 5 seconds or more for a full-strength whip.
+- Resolve's API cannot set speed keyframes, so the engine edits the curves in an exported DRT and imports it. That format is undocumented. The new timeline is checked, and removed again if its layout differs or the ease is missing.
+- Resolve can add a second copy of the music to the Media Pool on import. The result lists it as a warning.
+
 ## Tests
 
 ```bash
