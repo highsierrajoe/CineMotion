@@ -1115,6 +1115,17 @@ def apply_effects_thumb_mode(items, workflow=None):
     return index
 
 
+def in_out_thumb_texts(before, after, workflow=None):
+    """Text for the In/Out labels.
+
+    Resolve can leave the In/Out page showing in photo workflows, so there the
+    page must look like the single thumbnail, with no "Out" label.
+    """
+    if effects_thumb_stack_index(workflow) == THUMB_STACK_DUAL:
+        return thumbnail_html(before) or "In", thumbnail_html(after) or "Out"
+    return thumbnail_html(before) or "Source", ""
+
+
 def _normalize_requested_path(path):
     if path in (None, "", False):
         return None
@@ -1807,8 +1818,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         camera_thumb = thumbnail_html(state.get("before"), width=CAMERA_THUMB_WIDTH) or "Source"
         set_widget_text(_item(items, "CameraThumb"), camera_thumb)
         set_widget_text(_item(items, "SourceThumb"), thumbnail_html(state.get("before")) or "Source")
-        set_widget_text(_item(items, "InThumb"), thumbnail_html(state.get("before")) or "In")
-        set_widget_text(_item(items, "OutThumb"), thumbnail_html(state.get("after")) or "Out")
+        in_text, out_text = in_out_thumb_texts(
+            state.get("before"), state.get("after"), current_effect_workflow()
+        )
+        set_widget_text(_item(items, "InThumb"), in_text)
+        set_widget_text(_item(items, "OutThumb"), out_text)
         set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
         set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
 
@@ -2653,6 +2667,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         def on_effects_workflow_changed(_event=None):
             update_source_placeholders()
             sync_effect_controls()
+            update_thumbs()
             workflow = current_effect_workflow()
             if source_needs_workflow_refresh(state.get("source"), workflow):
                 refresh_source()
@@ -2685,6 +2700,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         pass
 
     refresh_bins()
+    update_thumbs()
     refresh_source()
     sync_effect_controls()
     apply_window_layout(window)
