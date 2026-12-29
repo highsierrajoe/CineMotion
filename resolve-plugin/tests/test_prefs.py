@@ -23,6 +23,11 @@ class PrefsTests(unittest.TestCase):
             self.assertEqual(again["model"], "kling-4.0-flash")
             self.assertTrue(again["preview"])
             self.assertEqual(again["duration"], 7)
+            self.assertEqual(again["ramp"], [0, 0, 0, 0])
+            save_prefs({**DEFAULT_PREFS, "ramp": [2, -3, 0, 1]}, path)
+            self.assertEqual(load_prefs(path)["ramp"], [2, -3, 0, 1])
+            save_prefs({**DEFAULT_PREFS, "ramp": [2, "x"]}, path)
+            self.assertEqual(load_prefs(path)["ramp"], [0, 0, 0, 0])
 
 
 if __name__ == "__main__":

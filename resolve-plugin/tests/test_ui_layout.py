@@ -13,6 +13,7 @@ from cinemotion.ui import (
     CAMERA_THUMB_WIDTH,
     CARD_STYLESHEET,
     IMAGE_SOURCE_PLACEHOLDER,
+    RAMP_FIELDS,
     THUMB_STACK_DUAL,
     THUMB_STACK_SINGLE,
     WINDOW_GEOMETRY,
@@ -174,6 +175,12 @@ class LayoutTests(unittest.TestCase):
             self.assertIn(button_id, ids)
             self.assertIn(f'("{button_id}", ', source)
         self.assertNotIn("(0, 1, 2)", source)
+        for field in RAMP_FIELDS:
+            for widget_id in (field, f"{field}Down", f"{field}Up"):
+                self.assertIn(widget_id, ids)
+        for button_id in ("RampRedo", "RampReset"):
+            self.assertIn(button_id, ids)
+            self.assertIn(f'("{button_id}", ', source)
 
     def test_run_ui_tracks_tab_index_in_python_state(self):
         source = inspect.getsource(run_ui)

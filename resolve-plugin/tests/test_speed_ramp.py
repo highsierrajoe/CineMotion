@@ -65,6 +65,43 @@ class CurveTests(unittest.TestCase):
             with self.assertRaisesRegex(sr.SpeedRampError, "no spare footage"):
                 make(0, 48, 47)
 
+    def test_zero_adjustment_is_the_default_ramp(self):
+        for make, length in ((sr.whip_out_curve, 48), (sr.whip_in_curve, 48), (sr.whip_out_curve, 30)):
+            self.assertEqual(make(0, length, 120), make(0, length, 120, 24, sr.Adjust(0, 0)))
+
+    def test_position_moves_the_keyframe_away_from_the_cut(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=2))
+        self.assertEqual((out.points[1][0], out.points[2][0], out.points[3][0]), (38, 46, 48))
+        self.assertEqual(out.percent, 975)
+        self.assertEqual(sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=-2)).percent, 1950)
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(position=2))
+        self.assertEqual((into.points[1][0], into.percent), (5, 1360))
+
+    def test_ease_changes_only_the_100_percent_handle(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(ease=-10))
+        self.assertEqual(out.points[1][2], (-24.875, -24.875, 6, 78))
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(ease=10))
+        self.assertEqual(into.points[1][2], (-3, -68, 31.5, 31.5))
+        self.assertEqual((out.percent, into.percent), (1300, 2267))
+
+    def test_ease_still_shortens_when_the_default_does_not_fit(self):
+        self.assertEqual(sr.whip_out_curve(0, 30, 120).points[1][2][0], -22)
+        self.assertEqual(sr.whip_out_curve(0, 30, 120, 24, sr.Adjust(ease=-5)).points[1][2][0], -17)
+
+    def test_adjustments_stop_at_the_clip_limits(self):
+        out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(-50, 50))
+        self.assertEqual((out.used.position, out.position_range), (-4, (-4, 34)))
+        self.assertEqual(out.points[1][2][0], -43.875)
+        into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(-50, -50))
+        self.assertEqual((into.used.position, into.position_range), (-2, (-2, 39)))
+        self.assertGreaterEqual(into.points[1][2][2], 1)
+        for curve in (out, into, sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(99, 99))):
+            times = [point[0] for point in curve.points]
+            self.assertEqual(times, sorted(set(times)))
+
+    def test_a_longer_burst_is_not_called_short_on_footage(self):
+        self.assertFalse(sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=8)).soft)
+
     def test_30_fps_uses_the_same_seconds(self):
         curve = sr.whip_out_curve(0, 60, 150, 30)
         self.assertEqual(curve.percent, round(curve.points[2][1] - curve.points[1][1]) * 100 // 8)
@@ -209,6 +246,7 @@ class FakeTimeline:
         return self.items
 
     def Export(self, path, kind, subtype):
+        FakeTimeline.last_export = self
         write_drt(path, [(i.name, i.start, self.blobs.get(i.start, PLAIN)) for i in self.items if i.kind == "video"])
         return True
 
@@ -274,7 +312,7 @@ class FakeApp:
         return True
 
     def ImportTimelineFromFile(self, path):
-        base = self.current
+        base = FakeTimeline.last_export
         items = [FakeItem(i.name, i.start + self.shift, i.length, kind=i.kind) for i in base.items]
         created = FakeTimeline("import", items, "01:00:00:00")
         if not self.drop_mode:

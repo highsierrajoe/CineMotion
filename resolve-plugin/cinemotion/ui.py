@@ -46,7 +46,14 @@ from .prompts import (
     normalize_effect_preset,
     season_pair_for_preset,
 )
-from .ramp_panel import RAMP_LIST_PLACEHOLDER, RAMP_PLACEHOLDER, RampPanel
+from .ramp_panel import (
+    RAMP_LIST_PLACEHOLDER,
+    RAMP_PLACEHOLDER,
+    RampPanel,
+    format_frames,
+    parse_frames,
+    settings_from_values,
+)
 from .resolve_bridge import (
     ResolveBridge,
     ResolveBridgeError,
@@ -1441,6 +1448,26 @@ def build_batch_page(ui, duration_kind):
     ])
 
 
+RAMP_FIELDS = ("RampOutPosition", "RampOutEase", "RampInPosition", "RampInEase")
+
+
+def _ramp_stepper(ui, field, label):
+    button = {"Weight": 0, "MinimumSize": [28, 28], "MaximumSize": [28, 28]}
+    return [
+        _plain_label(ui, label),
+        ui.Button({**button, "ID": f"{field}Down", "Text": "−"}),
+        ui.LineEdit({
+            "ID": field,
+            "Text": "0",
+            "Weight": 0,
+            "MinimumSize": list(DURATION_LINE_MIN_SIZE),
+            "MaximumSize": list(DURATION_LINE_MAX_SIZE),
+            "StyleSheet": DURATION_LINE_STYLESHEET,
+        }),
+        ui.Button({**button, "ID": f"{field}Up", "Text": "+"}),
+    ]
+
+
 def build_ramps_page(ui):
     return ui.VGroup({"ID": "RampsPage", "Spacing": 8, "Weight": 0}, [
         ui.VGroup({"ID": "RampCutCard", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
@@ -1458,6 +1485,25 @@ def build_ramps_page(ui):
                 "StyleSheet": PLAIN_LABEL_STYLESHEET,
             }),
         ]),
+        ui.VGroup({"ID": "RampAdjustCard", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                _section_label(ui, "Adjust (frames, 0 = default)"),
+                ui.Button({"ID": "RampReset", "Text": "Reset to Default", "Weight": 0}),
+            ]),
+            _left_row(
+                ui,
+                _plain_label(ui, "First clip", MinimumSize=[82, 0]),
+                *_ramp_stepper(ui, "RampOutPosition", "Keyframe"),
+                *_ramp_stepper(ui, "RampOutEase", "Ease"),
+            ),
+            _left_row(
+                ui,
+                _plain_label(ui, "Second clip", MinimumSize=[82, 0]),
+                *_ramp_stepper(ui, "RampInPosition", "Keyframe"),
+                *_ramp_stepper(ui, "RampInEase", "Ease"),
+            ),
+            _plain_label(ui, "Keyframe: + is farther from the cut, − is closer.   Ease: + is longer, − is shorter."),
+        ]),
         ui.VGroup({"ID": "RampListCard", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             ui.HGroup({"Weight": 0, "Spacing": 8}, [
                 _section_label(ui, "Whips to Apply"),
@@ -1468,7 +1514,7 @@ def build_ramps_page(ui):
                 "ReadOnly": True,
                 "PlainText": RAMP_LIST_PLACEHOLDER,
                 "Weight": 0,
-                "MinimumSize": [0, 110],
+                "MinimumSize": [0, 76],
             }),
         ]),
         ui.Label({
@@ -1481,6 +1527,7 @@ def build_ramps_page(ui):
         }),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
+            ui.Button({"ID": "RampRedo", "Text": "Redo Last Whip"}),
             ui.Button({"ID": "RampClose", "Text": "Close"}),
         ]),
     ])
@@ -1720,6 +1767,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "batch_results": [],
         "batch_failed": [],
         "bins": [],
+        "ramp": list(prefs.get("ramp") or [0, 0, 0, 0]),
     }
 
     def persist():
@@ -1733,6 +1781,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 "append": bool(getattr(_item(items, "Append"), "Checked", True)),
                 "output_bin": _line_text(_item(items, "BatchOutputBin"), "CineMotion"),
                 "tab": state["tab"],
+                "ramp": list(state["ramp"]),
             })
         except Exception:
             pass
@@ -2671,17 +2720,58 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_text(_item(items, target), message)
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
+    def show_ramp_settings():
+        ramp_panel.settings = settings_from_values(state["ramp"])
+        for field, value in zip(RAMP_FIELDS, state["ramp"]):
+            set_widget_text(_item(items, field), format_frames(value))
+
+    def change_ramp_settings(values):
+        values = [parse_frames(format_frames(value)) for value in values]
+        changed = values != state["ramp"]
+        state["ramp"] = values
+        show_ramp_settings()
+        if changed:
+            persist()
+            ramp_action(ramp_panel.check)
+
+    def ramp_typed(_event=None):
+        change_ramp_settings([parse_frames(_line_text(_item(items, field), "0")) for field in RAMP_FIELDS])
+
+    def ramp_step(index, amount):
+        def step(_event=None):
+            values = [parse_frames(_line_text(_item(items, field), "0")) for field in RAMP_FIELDS]
+            values[index] += amount
+            change_ramp_settings(values)
+
+        return step
+
+    def ramp_reset(_event=None):
+        change_ramp_settings([0, 0, 0, 0])
+
     def ramp_check(_event=None):
+        ramp_typed()
         ramp_action(ramp_panel.check)
 
     def ramp_add(_event=None):
+        ramp_typed()
         ramp_action(ramp_panel.add)
 
     def ramp_clear(_event=None):
         ramp_panel.clear()
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
+    def ramp_redo(_event=None):
+        def run():
+            message = ramp_panel.redo()
+            log(message)
+            return message
+
+        ramp_typed()
+        ramp_action(run, target="RampStatus")
+
     def ramp_apply(_event=None):
+        ramp_typed()
+
         def run():
             done, message = ramp_panel.apply()
             if done:
@@ -2732,6 +2822,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("RampAdd", ramp_add),
         ("RampClear", ramp_clear),
         ("RampApply", ramp_apply),
+        ("RampRedo", ramp_redo),
+        ("RampReset", ramp_reset),
+        *((f"{field}Down", ramp_step(index, -1)) for index, field in enumerate(RAMP_FIELDS)),
+        *((f"{field}Up", ramp_step(index, 1)) for index, field in enumerate(RAMP_FIELDS)),
         ("RampClose", close),
         ("Pump", pump),
         ("RefreshSource", refresh_source),
@@ -2793,12 +2887,20 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                         duration_on[event_name] = clamp_duration_fields
                     except Exception:
                         pass
+        for field in RAMP_FIELDS:
+            field_on = getattr(window.On, field, None)
+            for event_name in ("EditingFinished", "ReturnPressed"):
+                try:
+                    setattr(field_on, event_name, ramp_typed)
+                except Exception:
+                    pass
         window.On.BatchBin.CurrentIndexChanged = lambda _e=None: update_batch_count()
         window.On.BatchMode.CurrentIndexChanged = lambda _e=None: (sync_batch_controls(), update_batch_count())
         window.On.PreviewCheck.Clicked = lambda _e=None: set_preview_panel_visible()
     except Exception:
         pass
 
+    show_ramp_settings()
     refresh_bins()
     update_thumbs()
     refresh_source()
