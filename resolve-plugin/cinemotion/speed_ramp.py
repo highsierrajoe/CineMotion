@@ -522,6 +522,20 @@ class SpeedRamper:
                 return timeline
         return None
 
+    @staticmethod
+    def _curves(plans):
+        """{(clip name, start): curve}, refusing a clip used by two whips."""
+        if not plans:
+            raise SpeedRampError("Choose at least one cut")
+        curves = {}
+        for plan in plans:
+            for clip, curve in ((plan.out_clip, plan.out_curve), (plan.in_clip, plan.in_curve)):
+                key = (clip.name, clip.start)
+                if key in curves:
+                    raise SpeedRampError(f"{clip.name} is part of two whips. Leave a clip between them")
+                curves[key] = curve
+        return curves
+
     def view(self):
         """Where the user is, to return to with ``show``."""
         page = _call(self.resolve, "GetCurrentPage")
@@ -545,15 +559,7 @@ class SpeedRamper:
         ``source_timeline`` builds from another timeline than the open one.
         """
         plans = list(plans)
-        if not plans:
-            raise SpeedRampError("Choose at least one cut")
-        curves = {}
-        for plan in plans:
-            for clip, curve in ((plan.out_clip, plan.out_curve), (plan.in_clip, plan.in_curve)):
-                key = (clip.name, clip.start)
-                if key in curves:
-                    raise SpeedRampError(f"{clip.name} is part of two whips. Leave a clip between them")
-                curves[key] = curve
+        curves = self._curves(plans)
 
         viewed = self.timeline()
         original = source_timeline or viewed
