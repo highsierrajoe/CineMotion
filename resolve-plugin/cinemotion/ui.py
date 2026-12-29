@@ -67,11 +67,13 @@ from .workflow import (
     WORKFLOW_IMAGE_MOVE_EFFECT,
     WORKFLOW_STATIC_EFFECT,
     WORKFLOW_VIDEO_EFFECT,
+    apply_progress_task,
     camera_motion_enabled,
     image_progress_for_stage,
     image_progress_heading,
     image_stage_for_status,
     moving_effect_stage_label,
+    new_run_progress_tracker,
     normalize_effect_workflow,
     plan_generation,
     preview_html,
@@ -1622,6 +1624,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "image_progress": 0,
         "video_progress": 0,
         "stage": "Idle",
+        "image_stage": None,
+        "progress_tracker": new_run_progress_tracker(),
         "started_at": None,
         "last_task": None,
         "client": None,
@@ -1909,12 +1913,23 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             elif kind == "progress":
                 task = payload or {}
                 status = str(task.get("stageLabel") or task.get("status") or "processing")
+                tracker = state.setdefault("progress_tracker", new_run_progress_tracker())
+                moving = bool(state.get("moving")) and state["tab"] == TAB_EFFECTS
+                applied = apply_progress_task(
+                    task,
+                    tracker,
+                    moving=moving,
+                    previous_stage=state.get("image_stage"),
+                    include_stage_log=state["tab"] == TAB_EFFECTS,
+                )
+                state["progress_tracker"] = applied["tracker"]
+                for line in applied["logs"]:
+                    log(line)
                 if state["tab"] == TAB_EFFECTS:
-                    image_stage = image_stage_for_status(task, moving=bool(state.get("moving")))
-                    previous_stage = state.get("image_stage")
+                    image_stage = applied.get("stage") or image_stage_for_status(
+                        task, moving=moving, previous_stage=state.get("image_stage")
+                    )
                     refresh_image_progress(stage=image_stage)
-                    if image_stage and image_stage != previous_stage:
-                        log(image_stage)
                     if task.get("status") not in {None, "awaiting_preview"} and (
                         task.get("videoUrl") or str(task.get("stage") or "") in {"4", "rendering"} or "render" in status.lower()
                     ):
@@ -2044,6 +2059,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         state["image_progress"] = 0
         state["last_task"] = None
         state["stage"] = "Submitting"
+        state["progress_tracker"] = new_run_progress_tracker()
         set_generation_controls(items, running=True)
         sync_effect_controls()
         worker_thread = threading.Thread(target=worker, name="CineMotionGenerate", daemon=True)
@@ -2149,9 +2165,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         state["moving"] = bool(request["plan"].get("moving_effect") or request["plan"].get("moving_twilight"))
 
         def progress(task):
-            provider = (task or {}).get("endFrameProvider")
-            if provider:
-                state["events"].put(("log", f"End frame generated with {provider}"))
             state["events"].put(("progress", task))
 
         def worker():
@@ -2204,7 +2217,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                         )
                         end_path = generated["path"]
                         if generated.get("provider"):
-                            state["events"].put(("log", f"End frame generated with {generated.get('provider')}"))
+                            state["events"].put(("progress", {
+                                "status": "editing-end-frame",
+                                "stageLabel": "Generating AI end frame",
+                                "progress": 54,
+                                "endFrameProvider": generated.get("provider"),
+                            }))
                         if plan["preview"]:
                             state["events"].put(("preview", {"start": start_path, "end": end_path, "jobId": None}))
                             state["pending_effects"] = {**request, "end_path": end_path}

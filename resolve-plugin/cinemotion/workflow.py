@@ -139,6 +139,146 @@ def moving_effect_stage_label(stage):
     return MOVING_EFFECT_STAGE_LABELS.get(number)
 
 
+POST_PIPELINE_STATUSES = {"completed", "succeed", "succeeded", "downloading", "done"}
+TERMINAL_IMAGE_STAGES = {"Ready for review", "Done"}
+
+
+def moving_effect_stage_number(value):
+    """Return 1-4 from a stage number or a Stage N/4 label."""
+    number = _stage_number(value)
+    if number:
+        return number
+    text = str(value or "").strip().lower()
+    if not text:
+        return None
+    for stage, label in MOVING_EFFECT_STAGE_LABELS.items():
+        if text == label.lower() or f"stage {stage}/4" in text:
+            return stage
+    return None
+
+
+def is_post_pipeline_task(task):
+    status = str((task or {}).get("status") or "").strip().lower()
+    label = str((task or {}).get("stageLabel") or status).lower()
+    if status in POST_PIPELINE_STATUSES:
+        return True
+    return any(token in label for token in ("download", "remux", "importing"))
+
+
+def new_run_progress_tracker():
+    return {
+        "job_id": None,
+        "logged_end_frame_provider": None,
+        "highest_stage": 0,
+        "last_logged_stage": None,
+    }
+
+
+def bind_progress_tracker_job(tracker, task):
+    """Reset per-job log state when a new job id appears (batch runs)."""
+    if tracker is None:
+        tracker = new_run_progress_tracker()
+    job_id = (task or {}).get("jobId")
+    if job_id and tracker.get("job_id") and job_id != tracker.get("job_id"):
+        tracker["logged_end_frame_provider"] = None
+        tracker["highest_stage"] = 0
+        tracker["last_logged_stage"] = None
+    if job_id:
+        tracker["job_id"] = job_id
+    return tracker
+
+
+def consume_end_frame_provider_log(provider, tracker):
+    """Return the end-frame log line once per provider for the current job."""
+    if tracker is None:
+        tracker = new_run_progress_tracker()
+    provider = str(provider or "").strip()
+    if not provider:
+        return None
+    if tracker.get("logged_end_frame_provider") == provider:
+        return None
+    tracker["logged_end_frame_provider"] = provider
+    return f"End frame generated with {provider}"
+
+
+def stabilize_moving_effect_stage(candidate, previous_stage=None, highest_stage=0, task=None, moving=False):
+    """Never rewind a 4-stage moving run to an earlier stage label."""
+    if not moving:
+        return candidate
+    previous_number = moving_effect_stage_number(previous_stage) or 0
+    highest = max(int(highest_stage or 0), previous_number)
+    candidate_number = moving_effect_stage_number(candidate)
+    if candidate in TERMINAL_IMAGE_STAGES:
+        if candidate == "Done" or highest >= 3 or previous_stage in TERMINAL_IMAGE_STAGES:
+            return candidate
+        if highest:
+            return MOVING_EFFECT_STAGE_LABELS.get(highest) or candidate
+        return candidate
+    if is_post_pipeline_task(task) and (candidate_number is None or candidate_number < 4):
+        return MOVING_EFFECT_STAGE_LABELS[max(highest, 4)]
+    if candidate_number is None:
+        if highest:
+            return MOVING_EFFECT_STAGE_LABELS[highest]
+        if previous_stage in TERMINAL_IMAGE_STAGES:
+            return previous_stage
+        return candidate
+    if highest and candidate_number < highest:
+        return MOVING_EFFECT_STAGE_LABELS[highest]
+    return candidate
+
+
+def consume_stage_log(stage_label, tracker, moving=False):
+    """Log each moving stage once, in forward order. Other stages log on change."""
+    if tracker is None:
+        tracker = new_run_progress_tracker()
+    label = str(stage_label or "").strip()
+    if not label:
+        return None
+    if moving:
+        number = moving_effect_stage_number(label)
+        if number:
+            highest = int(tracker.get("highest_stage") or 0)
+            if number <= highest:
+                return None
+            tracker["highest_stage"] = number
+            tracker["last_logged_stage"] = label
+            return label
+        highest = int(tracker.get("highest_stage") or 0)
+        if highest and label not in TERMINAL_IMAGE_STAGES and moving_effect_stage_number(label) is None:
+            # Keep the last numbered stage; do not log a fallback such as Stage 1/4.
+            if label == MOVING_EFFECT_STAGE_LABELS.get(1) and highest > 1:
+                return None
+    if tracker.get("last_logged_stage") == label:
+        return None
+    tracker["last_logged_stage"] = label
+    return label
+
+
+def apply_progress_task(task, tracker=None, moving=False, previous_stage=None, include_stage_log=True):
+    """Turn one poll/progress payload into deduplicated log lines and a stable stage."""
+    tracker = bind_progress_tracker_job(tracker, task)
+    logs = []
+    provider_line = consume_end_frame_provider_log((task or {}).get("endFrameProvider"), tracker)
+    if provider_line:
+        logs.append(provider_line)
+    stage = None
+    if include_stage_log or moving:
+        stage = image_stage_for_status(task, moving=moving, previous_stage=previous_stage)
+        if moving:
+            stage = stabilize_moving_effect_stage(
+                stage,
+                previous_stage=previous_stage,
+                highest_stage=tracker.get("highest_stage") or 0,
+                task=task,
+                moving=True,
+            )
+        if include_stage_log:
+            stage_line = consume_stage_log(stage, tracker, moving=moving)
+            if stage_line:
+                logs.append(stage_line)
+    return {"tracker": tracker, "stage": stage, "logs": logs}
+
+
 def image_progress_heading(stage, moving=False):
     """Progress-bar title. Nano Banana is named only while that step is running."""
     text = str(stage or "").strip()
@@ -154,6 +294,8 @@ def image_progress_heading(stage, moving=False):
             return MOVING_EFFECT_STAGE_LABELS[1]
         if "nano banana" in text.lower() or text == "Generating AI end frame":
             return MOVING_EFFECT_STAGE_LABELS[3]
+        if text.lower() in {"downloading", "completed", "complete", "done"} or "remux" in text.lower() or "import" in text.lower():
+            return MOVING_EFFECT_STAGE_LABELS[4]
         return text or MOVING_EFFECT_STAGE_LABELS[1]
     if text in {"Generating AI end frame", "Ready for review", "Done", "Idle", "Grabbing frames", ""}:
         return NANO_BANANA_PROGRESS_LABEL
@@ -162,7 +304,7 @@ def image_progress_heading(stage, moving=False):
     return NANO_BANANA_PROGRESS_LABEL
 
 
-def image_stage_for_status(task, moving=False):
+def image_stage_for_status(task, moving=False, previous_stage=None):
     status = str((task or {}).get("status") or "").strip().lower()
     stage = (task or {}).get("stage")
     label = str((task or {}).get("stageLabel") or "").lower()
@@ -175,23 +317,41 @@ def image_stage_for_status(task, moving=False):
         return "Grabbing frames"
     if moving:
         if stage_number:
-            return MOVING_EFFECT_STAGE_LABELS[stage_number]
-        if "stage 1/4" in label or "camera move" in label or "daytime" in label:
-            return MOVING_EFFECT_STAGE_LABELS[1]
-        if "stage 2/4" in label or "extract" in label:
-            return MOVING_EFFECT_STAGE_LABELS[2]
-        if "stage 4/4" in label or "final ai effect" in label or "rendering" in label:
-            return MOVING_EFFECT_STAGE_LABELS[4]
-        if (
+            mapped = MOVING_EFFECT_STAGE_LABELS[stage_number]
+        elif "stage 1/4" in label or "camera move" in label or "daytime" in label:
+            mapped = MOVING_EFFECT_STAGE_LABELS[1]
+        elif "stage 2/4" in label or "extract" in label:
+            mapped = MOVING_EFFECT_STAGE_LABELS[2]
+        elif "stage 4/4" in label or "final ai effect" in label or "rendering" in label:
+            mapped = MOVING_EFFECT_STAGE_LABELS[4]
+        elif (
             "stage 3/4" in label
             or "end frame" in label
             or "twilight" in label
             or "nano banana" in label
             or "editing" in status
-            or (task or {}).get("endFrameProvider")
         ):
-            return MOVING_EFFECT_STAGE_LABELS[3]
-        return MOVING_EFFECT_STAGE_LABELS[1]
+            mapped = MOVING_EFFECT_STAGE_LABELS[3]
+        elif is_post_pipeline_task(task) or ((task or {}).get("videoUrl") and status in POST_PIPELINE_STATUSES):
+            mapped = MOVING_EFFECT_STAGE_LABELS[4]
+        elif (task or {}).get("endFrameProvider"):
+            previous_number = moving_effect_stage_number(previous_stage) or 0
+            mapped = MOVING_EFFECT_STAGE_LABELS[max(previous_number, 3)]
+        else:
+            previous_number = moving_effect_stage_number(previous_stage)
+            if previous_number:
+                mapped = MOVING_EFFECT_STAGE_LABELS[previous_number]
+            elif previous_stage in TERMINAL_IMAGE_STAGES:
+                mapped = previous_stage
+            else:
+                mapped = MOVING_EFFECT_STAGE_LABELS[1]
+        return stabilize_moving_effect_stage(
+            mapped,
+            previous_stage=previous_stage,
+            highest_stage=moving_effect_stage_number(previous_stage) or 0,
+            task=task,
+            moving=True,
+        )
     if stage in {2, 3} or "end frame" in label or "twilight" in label or "editing" in status:
         return "Generating AI end frame"
     if (task or {}).get("endFrameProvider"):
