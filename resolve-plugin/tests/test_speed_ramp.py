@@ -28,11 +28,11 @@ def write_drt(path, clips):
 
 
 class CurveTests(unittest.TestCase):
-    def test_out_matches_annie_dr_bedroom_whip(self):
+    def test_out_is_the_annie_dr_whip_with_one_frame_left(self):
         curve = sr.whip_out_curve(0, 48, 120)
         self.assertEqual(
             curve.points,
-            ((0, 0, None), (40, 40, (-34.875, -34.875, 6, 78)), (46, 118, sr.NO_HANDLES), (48, 120, sr.NO_HANDLES)),
+            ((0, 0, None), (41, 41, (-34.875, -34.875, 6, 78)), (47, 119, sr.NO_HANDLES), (48, 120, sr.NO_HANDLES)),
         )
         self.assertEqual((curve.percent, curve.soft), (1300, False))
 
@@ -43,7 +43,7 @@ class CurveTests(unittest.TestCase):
 
     def test_trimmed_clips_cover_hidden_frames(self):
         out, into = sr.whip_out_curve(22, 51, 120), sr.whip_in_curve(24, 47, 120)
-        self.assertEqual(out.points[1][:2], (65, 65))
+        self.assertEqual(out.points[1][:2], (66, 66))
         self.assertEqual(out.points[-1][:2], (73, 120))
         self.assertEqual(into.points[1], (24, 24, sr.NO_HANDLES))
         self.assertEqual(into.points[2][:2], (27, 76))
@@ -71,7 +71,7 @@ class CurveTests(unittest.TestCase):
 
     def test_position_moves_the_keyframe_away_from_the_cut(self):
         out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=2))
-        self.assertEqual((out.points[1][0], out.points[2][0], out.points[3][0]), (38, 46, 48))
+        self.assertEqual((out.points[1][0], out.points[2][0], out.points[3][0]), (39, 47, 48))
         self.assertEqual(out.percent, 975)
         self.assertEqual(sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(position=-2)).percent, 1950)
         into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(position=2))
@@ -85,13 +85,13 @@ class CurveTests(unittest.TestCase):
         self.assertEqual((out.percent, into.percent), (1300, 2267))
 
     def test_ease_still_shortens_when_the_default_does_not_fit(self):
-        self.assertEqual(sr.whip_out_curve(0, 30, 120).points[1][2][0], -22)
-        self.assertEqual(sr.whip_out_curve(0, 30, 120, 24, sr.Adjust(ease=-5)).points[1][2][0], -17)
+        self.assertEqual(sr.whip_out_curve(0, 30, 120).points[1][2][0], -23)
+        self.assertEqual(sr.whip_out_curve(0, 30, 120, 24, sr.Adjust(ease=-5)).points[1][2][0], -18)
 
     def test_adjustments_stop_at_the_clip_limits(self):
         out = sr.whip_out_curve(0, 48, 240, 24, sr.Adjust(-50, 50))
-        self.assertEqual((out.used.position, out.position_range), (-4, (-4, 34)))
-        self.assertEqual(out.points[1][2][0], -43.875)
+        self.assertEqual((out.used.position, out.position_range), (-4, (-4, 35)))
+        self.assertEqual(out.points[1][2][0], -44.875)
         into = sr.whip_in_curve(0, 48, 240, 24, sr.Adjust(-50, -50))
         self.assertEqual((into.used.position, into.position_range), (-2, (-2, 39)))
         self.assertGreaterEqual(into.points[1][2][2], 1)

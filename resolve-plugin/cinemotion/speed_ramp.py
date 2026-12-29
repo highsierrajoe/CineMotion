@@ -26,10 +26,10 @@ from dataclasses import dataclass, field
 
 from .resolve_bridge import ResolveBridgeError, _call
 
-# Joe's bedroom whip from the 16444 Annie Dr edit, in frames at 24 fps.
+# Based on Joe's bedroom whip from the 16444 Annie Dr edit, in frames at 24 fps.
 BASE_FPS = 24.0
 OUT_BURST = 6
-OUT_TAIL = 2  # Joe ends the outgoing clip at 100% on purpose: it plays smoother.
+OUT_TAIL = 1  # Joe keeps one frame at 100% before the cut: it plays smoother.
 OUT_EASE = 34.875
 OUT_BURST_SOURCE = 78
 IN_BURST = 3
@@ -183,7 +183,7 @@ def _adjusted(default_burst, min_burst, default_ease, room, minimum, adjust):
 
 
 def whip_out_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
-    """100%, ease into a burst near the end, then two frames at 100%."""
+    """100%, ease into a burst near the end, then one frame at 100%."""
     scale = _scale(fps)
     tail = max(1, round(OUT_TAIL * scale))
     default_burst, minimum = max(1, round(OUT_BURST * scale)), MIN_NORMAL * scale
