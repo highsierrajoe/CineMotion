@@ -121,6 +121,16 @@ class RampPanelTests(unittest.TestCase):
         songs = [clip for clip in self.app.folder.clips if clip.kind == "Audio"]
         self.assertEqual([song.usage for song in songs], ["1"])
 
+    def test_changing_settings_after_apply_previews_the_redo(self):
+        self.panel.apply()
+        self.app.current.items[0].speed = self.app.current.items[1].speed = 250.0
+        self.panel.settings = settings_from_values([2, 0, 0, 0])
+        text = self.panel.check()
+        self.assertIn("up to about 975%", text)
+        self.assertIn("Click Redo Last Whip", text)
+        self.app.current.timecode = "01:00:06:00"
+        self.assertNotIn("Redo", self.panel.check())
+
     def test_redo_keeps_a_timeline_the_user_edited(self):
         self.panel.apply()
         self.app.current.items[2].name = "graded"

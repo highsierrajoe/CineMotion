@@ -125,7 +125,27 @@ class RampPanel:
         if current != self._timeline_id:
             self._timeline_id, self._cuts, self._shown = current, [], None
 
+    def _preview_redo(self):
+        """Describe the nearest whip of the last run with the current settings."""
+        ramper = self._ramper()
+        timeline = ramper.timeline()
+        if not self._last or timeline.GetUniqueId() != self._last.created_id:
+            return None
+        original = ramper.timeline_by_id(self._last.original_id)
+        if not original:
+            return None
+        nearest = self._key(ramper.nearest_cut(timeline))
+        for saved in self._last.cuts:
+            if saved.key == nearest:
+                again = ListedCut(saved.key, saved.label, saved.clips, self.settings)
+                plan = self._replan(ramper, original, [again])[0]
+                return f"{self._describe(ramper, original, plan)}\nClick Redo Last Whip to use these settings."
+        return None
+
     def check(self):
+        preview = self._preview_redo()
+        if preview:
+            return preview
         ramper, timeline, plan = self._nearest()
         self._shown = self._key(plan.cut)
         return self._describe(ramper, timeline, plan)
