@@ -46,6 +46,7 @@ from .prompts import (
     normalize_effect_preset,
     season_pair_for_preset,
 )
+from .ramp_panel import RAMP_LIST_PLACEHOLDER, RAMP_PLACEHOLDER, RampPanel
 from .resolve_bridge import (
     ResolveBridge,
     ResolveBridgeError,
@@ -64,6 +65,7 @@ from .workflow import (
     TAB_CAMERA,
     TAB_EFFECTS,
     TAB_LABELS,
+    TAB_RAMPS,
     WORKFLOW_IMAGE_MOVE_EFFECT,
     WORKFLOW_STATIC_EFFECT,
     WORKFLOW_VIDEO_EFFECT,
@@ -967,6 +969,16 @@ def set_widget_text(widget, text):
         pass
 
 
+def set_text_edit(widget, text):
+    """Fusion TextEdit shows PlainText; other widgets use Text."""
+    if widget is None:
+        return
+    try:
+        widget.PlainText = str(text)
+    except Exception:
+        set_widget_text(widget, text)
+
+
 def set_widget_value(widget, value):
     if widget is None:
         return
@@ -1429,6 +1441,51 @@ def build_batch_page(ui, duration_kind):
     ])
 
 
+def build_ramps_page(ui):
+    return ui.VGroup({"ID": "RampsPage", "Spacing": 8, "Weight": 0}, [
+        ui.VGroup({"ID": "RampCutCard", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                _section_label(ui, "Cut"),
+                ui.Button({"ID": "RampCheck", "Text": "Use Nearest Cut", "Weight": 0}),
+                ui.Button({"ID": "RampAdd", "Text": "Add to List", "Weight": 0}),
+            ]),
+            ui.Label({
+                "ID": "RampCut",
+                "Text": RAMP_PLACEHOLDER,
+                "WordWrap": True,
+                "Weight": 0,
+                "MinimumSize": [0, 84],
+                "StyleSheet": PLAIN_LABEL_STYLESHEET,
+            }),
+        ]),
+        ui.VGroup({"ID": "RampListCard", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                _section_label(ui, "Whips to Apply"),
+                ui.Button({"ID": "RampClear", "Text": "Clear List", "Weight": 0}),
+            ]),
+            ui.TextEdit({
+                "ID": "RampList",
+                "ReadOnly": True,
+                "PlainText": RAMP_LIST_PLACEHOLDER,
+                "Weight": 0,
+                "MinimumSize": [0, 110],
+            }),
+        ]),
+        ui.Label({
+            "ID": "RampStatus",
+            "Text": "Whips go into a new timeline. Your original is kept.",
+            "WordWrap": True,
+            "Weight": 0,
+            "MinimumSize": [0, 64],
+            "StyleSheet": PLAIN_LABEL_STYLESHEET,
+        }),
+        ui.HGroup({"Weight": 0}, [
+            ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
+            ui.Button({"ID": "RampClose", "Text": "Close"}),
+        ]),
+    ])
+
+
 def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None):
     if duration_kind is None:
         duration_kind = DURATION_KIND_LINE if native_duration_line_available(ui) else DURATION_KIND_COMBO
@@ -1438,10 +1495,11 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
         build_camera_page(ui, duration_kind),
         build_effects_page(ui, duration_kind),
         build_batch_page(ui, duration_kind),
+        build_ramps_page(ui),
     ]
     children = [
         ui.Label({
-            "Text": "CineMotion  ·  Resolve camera moves, AI effects, and batch stills",
+            "Text": "CineMotion  ·  Resolve camera moves, AI effects, batch stills, and speed ramps",
             "Weight": 0,
             "StyleSheet": "background: transparent; border: none; padding: 0; color: #f0f0f0; font-size: 13px;",
         }),
@@ -1691,7 +1749,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             index = int(index)
         except (TypeError, ValueError):
             index = 0
-        if index not in (0, 1, 2):
+        if index not in range(len(TAB_LABELS)):
             index = 0
         state["tab"] = index
         stack = _item(items, "Stack")
@@ -2585,7 +2643,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             index = int(index)
         except (TypeError, ValueError):
             index = state["tab"]
-        if index not in (0, 1, 2):
+        if index not in range(len(TAB_LABELS)):
             index = state["tab"]
         set_tab(index)
         update_source_placeholders()
@@ -2594,6 +2652,43 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             clear_loaded_source()
         if index in (TAB_CAMERA, TAB_EFFECTS) and not state["running"]:
             refresh_source()
+        if index == TAB_RAMPS:
+            ramp_check()
+
+    ramp_panel = RampPanel(lambda: ResolveBridge(resolve))
+
+    def ramp_action(action, target="RampCut"):
+        if state["running"]:
+            set_widget_text(_item(items, target), "Wait for the current generation to finish.")
+            return
+        try:
+            message = action()
+        except ResolveBridgeError as error:
+            message = str(error)
+        except Exception as error:
+            message = f"Speed ramp failed: {error}"
+            log(message)
+        set_widget_text(_item(items, target), message)
+        set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
+
+    def ramp_check(_event=None):
+        ramp_action(ramp_panel.check)
+
+    def ramp_add(_event=None):
+        ramp_action(ramp_panel.add)
+
+    def ramp_clear(_event=None):
+        ramp_panel.clear()
+        set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
+
+    def ramp_apply(_event=None):
+        def run():
+            done, message = ramp_panel.apply()
+            if done:
+                log(message)
+            return message
+
+        ramp_action(run, target="RampStatus")
 
     def on_model_changed(_event=None):
         if state["running"]:
@@ -2633,6 +2728,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("Close", close),
         ("EffectsClose", close),
         ("BatchClose", close),
+        ("RampCheck", ramp_check),
+        ("RampAdd", ramp_add),
+        ("RampClear", ramp_clear),
+        ("RampApply", ramp_apply),
+        ("RampClose", close),
         ("Pump", pump),
         ("RefreshSource", refresh_source),
         ("EffectsRefreshSource", refresh_source),
