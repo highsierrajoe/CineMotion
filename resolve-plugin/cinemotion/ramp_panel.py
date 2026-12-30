@@ -289,6 +289,13 @@ class RampPanel:
         ]
         if any(plan.settings.whole_clip for plan in plans):
             lines.append("Later clips did not move, so there is a gap after the whip.")
+            # The clips shrank, so the playhead may now be in that gap.
+            timeline = ramper.timeline()
+            playhead = ramper.bridge.playhead_frame(timeline)
+            whip = min(run.whips, key=lambda whip: abs(whip.cut - playhead))
+            start_timecode = _call(timeline, "GetStartTimecode") or "01:00:00:00"
+            offset = whip.cut - int(timeline.GetStartFrame())
+            _call(timeline, "SetCurrentTimecode", frames_to_timecode(offset, run.fps, start_timecode))
         if run.unlinked:
             lines.append("The clips' audio stayed in place but is no longer linked to them.")
         return "\n".join(lines)

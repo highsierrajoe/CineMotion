@@ -398,6 +398,7 @@ class InPlaceTests(unittest.TestCase):
         self.lay_long_clips()
         self.assertIn("240 and 240 frames become 37 and 35", self.panel.check())
         self.assertIn("gap after the whip", self.panel.apply()[1])
+        self.assertEqual(self.app.main.timecode, "01:00:01:13")
         self.assertEqual(
             [entry[:3] for entry in self.layout()], [("Whip a", 86400, 72), ("c", 86880, 240), ("d", 87120, 240)]
         )
