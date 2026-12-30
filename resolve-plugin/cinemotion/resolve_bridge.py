@@ -577,7 +577,7 @@ class ResolveBridge:
         return source
 
     def detect_camera_source(self):
-        """Detect the Camera Motion source from the Media Pool only; never from the timeline."""
+        """Detect the Image to Video source from the Media Pool only; never from the timeline."""
         selected = self.selected_media_clips()
         still = None
         video = None

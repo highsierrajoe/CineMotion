@@ -1563,7 +1563,7 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
         children.append(stack_factory({"ID": "Stack", "Weight": 0}, pages))
     else:
         children.extend(pages)
-    children.extend([
+    generation = [
         ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Advanced"),
             ui.HGroup({"Weight": 0}, [
@@ -1576,8 +1576,18 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
             ]),
         ]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]}),
-        ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
-    ])
+    ]
+    ramp_log = ui.TextEdit({"ID": "RampLog", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]})
+    if callable(stack_factory):
+        # Speed ramps don't use the AI settings. A hidden widget keeps its
+        # height in Resolve, so that tab gets its own page instead.
+        children.append(stack_factory({"ID": "BottomStack", "Weight": 1}, [
+            ui.VGroup({"Spacing": 8}, generation),
+            ui.VGroup({"Spacing": 8}, [ramp_log]),
+        ]))
+    else:
+        children.extend([*generation, ramp_log])
+    children.append(ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}))
     return [
         ui.VGroup({
             "ID": "Root",
@@ -1813,13 +1823,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in range(len(TAB_LABELS)):
             index = 0
         state["tab"] = index
-        stack = _item(items, "Stack")
-        if stack is not None:
+        for stack_id, page in (("Stack", index), ("BottomStack", int(index == TAB_RAMPS))):
+            stack = _item(items, stack_id)
+            if stack is None:
+                continue
             try:
-                stack.CurrentIndex = state["tab"]
+                stack.CurrentIndex = page
             except Exception:
                 try:
-                    stack["CurrentIndex"] = state["tab"]
+                    stack["CurrentIndex"] = page
                 except Exception:
                     pass
         persist()
@@ -2734,7 +2746,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             message = str(error)
         except Exception as error:
             message = f"Speed ramp failed: {error}"
-            log(message)
+            append_log_line(_item(items, "RampLog"), message)
         set_widget_text(_item(items, target), message)
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
@@ -2786,7 +2798,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def ramp_redo(_event=None):
         def run():
             message = ramp_panel.redo()
-            log(message)
+            append_log_line(_item(items, "RampLog"), message)
             return message
 
         ramp_typed()
@@ -2808,7 +2820,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         def run():
             done, message = ramp_panel.apply()
             if done:
-                log(message)
+                append_log_line(_item(items, "RampLog"), message)
             return message
 
         ramp_action(run, target="RampStatus")

@@ -199,12 +199,20 @@ class LayoutTests(unittest.TestCase):
         source = inspect.getsource(run_ui)
         self.assertIn("CurrentChanged", source)
         self.assertIn("bind_tab_handler", source)
-        self.assertIn('stack.CurrentIndex = state["tab"]', source)
+        self.assertIn('stack.CurrentIndex = page', source)
+
+    def test_speed_ramps_tab_has_no_ai_settings(self):
+        layout = build_main_layout(FakeUI())
+        generation, ramps = _find_by_id(layout, "BottomStack").children
+        for control in ("Model", "Mode", "Resolution", "Log"):
+            self.assertIsNotNone(_find_by_id(generation, control))
+            self.assertIsNone(_find_by_id(ramps, control))
+        self.assertIsNotNone(_find_by_id(ramps, "RampLog"))
 
     def test_tab_labels_escape_ampersand_for_qt_mnemonics(self):
-        self.assertEqual(TAB_LABELS[1], "AI Effects & Transitions")
-        self.assertEqual(tab_bar_label(TAB_LABELS[1]), "AI Effects && Transitions")
-        self.assertEqual(tab_bar_label("Camera Motion"), "Camera Motion")
+        self.assertEqual(TAB_LABELS, ("Image to Video", "AI Effects", "Batch Bin", "Speed Ramps"))
+        self.assertEqual(tab_bar_label("Stills & Video"), "Stills && Video")
+        self.assertEqual(tab_bar_label("AI Effects"), "AI Effects")
         source = inspect.getsource(run_ui)
         self.assertIn("tab_bar_label", source)
 

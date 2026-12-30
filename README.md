@@ -12,7 +12,7 @@ AI video tools for High Sierra Media listing and commercial work. CineMotion tur
 - Gemini / Nano Banana image editing for generated end frames, with Kling kept for video animation
 - Interior shadow timelapse from a single still
 - Claude Vision prompt enhancement with a configurable model ID
-- DaVinci Resolve Studio plugin with Camera Motion, AI Effects & Transitions, and Batch Bin tabs, three AI-effect workflows, inline Nano Banana end-frame preview, and Source Viewer / timeline In/Out frame grabbing
+- DaVinci Resolve Studio plugin with Image to Video, AI Effects, Batch Bin, and Speed Ramps tabs, three AI-effect workflows, inline Nano Banana end-frame preview, and Source Viewer / timeline In/Out frame grabbing
 
 ## Setup
 
