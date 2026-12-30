@@ -1581,9 +1581,13 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
     if callable(stack_factory):
         # Speed ramps don't use the AI settings. A hidden widget keeps its
         # height in Resolve, so that tab gets its own page instead.
-        children.append(stack_factory({"ID": "BottomStack", "Weight": 1}, [
-            ui.VGroup({"Spacing": 8}, generation),
-            ui.VGroup({"Spacing": 8}, [ramp_log]),
+        # Resolve merges two Stacks in the same group into one, so this one has
+        # a group of its own.
+        children.append(ui.VGroup({"ID": "BottomArea", "Weight": 1}, [
+            stack_factory({"ID": "BottomStack", "Weight": 1}, [
+                ui.VGroup({"Spacing": 8}, generation),
+                ui.VGroup({"Spacing": 8}, [ramp_log]),
+            ]),
         ]))
     else:
         children.extend([*generation, ramp_log])

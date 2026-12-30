@@ -209,6 +209,24 @@ class LayoutTests(unittest.TestCase):
             self.assertIsNone(_find_by_id(ramps, control))
         self.assertIsNotNone(_find_by_id(ramps, "RampLog"))
 
+    def test_no_group_holds_two_stacks(self):
+        # Resolve merges sibling Stacks into one, which hides the pages of both.
+        found = []
+
+        def check(widget):
+            if isinstance(widget, (list, tuple)):
+                for child in widget:
+                    check(child)
+                return
+            children = getattr(widget, "children", None) or []
+            stacks = [child for child in children if str(getattr(child, "spec", {}).get("ID")).endswith("Stack")]
+            found.extend(stacks)
+            self.assertLessEqual(len(stacks), 1)
+            check(children)
+
+        check(build_main_layout(FakeUI()))
+        self.assertGreaterEqual(len(found), 3)
+
     def test_tab_labels_escape_ampersand_for_qt_mnemonics(self):
         self.assertEqual(TAB_LABELS, ("Image to Video", "AI Effects", "Batch Bin", "Speed Ramps"))
         self.assertEqual(tab_bar_label("Stills & Video"), "Stills && Video")
