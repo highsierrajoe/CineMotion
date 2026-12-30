@@ -429,6 +429,8 @@ DURATION_SPIN_MIN_SIZE = DURATION_LINE_MIN_SIZE
 DURATION_SPIN_MAX_SIZE = DURATION_LINE_MAX_SIZE
 CAMERA_MOVE_COMBO_MIN_SIZE = [220, 28]
 CAMERA_MOVE_COMBO_MAX_SIZE = [248, 32]
+# Room for three lines: a long file name wraps when the window is narrow.
+SOURCE_SUMMARY_MIN_SIZE = [0, 54]
 PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
 DIM_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #666666;"
 SECTION_LABEL_STYLESHEET = (
@@ -1052,12 +1054,12 @@ def _trailing_spacer(ui):
     })
 
 
-def _compact_combo_attrs(widget_id):
+def _compact_combo_attrs(widget_id, width=None):
     return {
         "ID": widget_id,
         "Weight": 0,
-        "MinimumSize": list(CAMERA_MOVE_COMBO_MIN_SIZE),
-        "MaximumSize": list(CAMERA_MOVE_COMBO_MAX_SIZE),
+        "MinimumSize": [width, 28] if width else list(CAMERA_MOVE_COMBO_MIN_SIZE),
+        "MaximumSize": [width, 32] if width else list(CAMERA_MOVE_COMBO_MAX_SIZE),
     }
 
 
@@ -1218,6 +1220,8 @@ def _source_card(ui, effects=False):
             "Text": IMAGE_SOURCE_PLACEHOLDER if effects else CAMERA_SOURCE_PLACEHOLDER,
             "WordWrap": True,
             "Weight": 0,
+            "MinimumSize": list(SOURCE_SUMMARY_MIN_SIZE),
+            "Alignment": {"AlignLeft": True, "AlignTop": True},
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
@@ -1566,14 +1570,15 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
     children.extend([
         ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Advanced"),
-            ui.HGroup({"Weight": 0}, [
-                _plain_label(ui, "Model", Weight=0.18),
-                ui.ComboBox({"ID": "Model", "Weight": 0.34}),
-                _plain_label(ui, "Mode", Weight=0.14),
-                ui.ComboBox({"ID": "Mode", "Weight": 0.16}),
-                _plain_label(ui, "Resolution", Weight=0.18),
-                ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
-            ]),
+            _left_row(
+                ui,
+                _plain_label(ui, "Model"),
+                ui.ComboBox(_compact_combo_attrs("Model", 150)),
+                _plain_label(ui, "Mode"),
+                ui.ComboBox(_compact_combo_attrs("Mode", 80)),
+                _plain_label(ui, "Resolution"),
+                ui.ComboBox(_compact_combo_attrs("Resolution", 90)),
+            ),
         ]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]}),
         ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),

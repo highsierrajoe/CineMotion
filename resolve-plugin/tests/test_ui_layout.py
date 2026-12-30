@@ -219,6 +219,12 @@ class LayoutTests(unittest.TestCase):
     def test_ai_settings_are_hidden_only_on_speed_ramps(self):
         self.assertIn('set_widget_hidden(_item(items, "Advanced"), index == TAB_RAMPS)', inspect.getsource(run_ui))
 
+    def test_source_text_has_room_above_the_thumbnail(self):
+        layout = build_main_layout(FakeUI())
+        for name in ("SourceSummary", "EffectsSourceSummary"):
+            label = _find_by_id(layout, name)
+            self.assertGreaterEqual(label.MinimumSize[1], 50)
+
     def test_card_stylesheet_does_not_cascade_borders_onto_labels(self):
         self.assertIn("QLabel", CARD_STYLESHEET)
         self.assertIn("background: transparent", CARD_STYLESHEET)
