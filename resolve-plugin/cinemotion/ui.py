@@ -21,7 +21,7 @@ from .batch import (
     run_batch,
     summarize_results,
 )
-from .client import CineMotionClient
+from .client import BackendOfflineError, CineMotionClient
 from .kling import (
     GenerationCancelled,
     clamp_duration,
@@ -85,6 +85,7 @@ from .workflow import (
     new_run_progress_tracker,
     normalize_effect_workflow,
     plan_generation,
+    preview_available,
     preview_html,
     source_is_still,
     source_is_timeline,
@@ -420,6 +421,9 @@ DURATION_KIND_COMBO = "combo"
 DEFAULT_DURATION_MODEL = "kling-4.0"
 PLACEHOLDER_PROGRESS_VALUES = {0, 50}
 PREVIEW_DEFAULT = False
+# Window heights that fit the review section, without and with its two images.
+PREVIEW_WINDOW_HEIGHT = 890
+REVIEW_WINDOW_HEIGHT = 940
 WINDOW_GEOMETRY = [120, 60, 820, 780]
 WINDOW_MIN_SIZE = [780, 700]
 DURATION_SUFFIX = ""
@@ -429,6 +433,8 @@ DURATION_SPIN_MIN_SIZE = DURATION_LINE_MIN_SIZE
 DURATION_SPIN_MAX_SIZE = DURATION_LINE_MAX_SIZE
 CAMERA_MOVE_COMBO_MIN_SIZE = [220, 28]
 CAMERA_MOVE_COMBO_MAX_SIZE = [248, 32]
+# Room for three lines: a long file name wraps when the window is narrow.
+SOURCE_SUMMARY_MIN_SIZE = [0, 54]
 PLAIN_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #ececec;"
 DIM_LABEL_STYLESHEET = "background: transparent; border: none; padding: 0; color: #666666;"
 SECTION_LABEL_STYLESHEET = (
@@ -479,7 +485,10 @@ QPushButton {
 QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
 QLabel:disabled { color: #666666; }
 """
-ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
+ACCENT_BUTTON = """
+QPushButton { background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f; }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+"""
 IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
 CAMERA_SOURCE_PLACEHOLDER = "Select a photo or source clip in the Media Pool and click Refresh, or click Browse..."
 VIDEO_SOURCE_PLACEHOLDER = "Mark I / O on a video clip in the Source Viewer (or Timeline) and click Refresh."
@@ -668,6 +677,19 @@ def apply_window_layout(window, width=None, height=None):
         except Exception:
             pass
     return applied
+
+
+def resize_window_height(window, height, grow_only=False):
+    """Change only the height; returns the height it had, or None if unknown."""
+    try:
+        geometry = window.GetGeometry()
+        values = list(geometry.values()) if hasattr(geometry, "values") else list(geometry)
+        width, before = int(values[2]), int(values[3])
+        if before != int(height) and not (grow_only and before > int(height)):
+            window.Resize([width, int(height)])
+        return before
+    except Exception:
+        return None
 
 
 def set_generation_controls(items, running):
@@ -1052,12 +1074,13 @@ def _trailing_spacer(ui):
     })
 
 
-def _compact_combo_attrs(widget_id):
+def _compact_combo_attrs(widget_id, width=None):
     return {
         "ID": widget_id,
         "Weight": 0,
-        "MinimumSize": list(CAMERA_MOVE_COMBO_MIN_SIZE),
-        "MaximumSize": list(CAMERA_MOVE_COMBO_MAX_SIZE),
+        # The AI settings have more padding than other dropdowns, so 28 clips their text.
+        "MinimumSize": [width, 37] if width else list(CAMERA_MOVE_COMBO_MIN_SIZE),
+        "MaximumSize": [width, 40] if width else list(CAMERA_MOVE_COMBO_MAX_SIZE),
     }
 
 
@@ -1218,6 +1241,8 @@ def _source_card(ui, effects=False):
             "Text": IMAGE_SOURCE_PLACEHOLDER if effects else CAMERA_SOURCE_PLACEHOLDER,
             "WordWrap": True,
             "Weight": 0,
+            "MinimumSize": list(SOURCE_SUMMARY_MIN_SIZE),
+            "Alignment": {"AlignLeft": True, "AlignTop": True},
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
     ]
@@ -1318,30 +1343,6 @@ def build_effects_page(ui, duration_kind):
         ]),
         _plain_label(ui, "Custom Prompt"),
         ui.LineEdit({"ID": "CustomPrompt", "PlaceholderText": "Required for Custom; otherwise added as creative direction", "Weight": 0}),
-        ui.CheckBox({
-            "ID": "PreviewCheck",
-            "Text": "Preview AI end frame before sending to Kling",
-            "Checked": PREVIEW_DEFAULT,
-            "Weight": 0,
-        }),
-        ui.VGroup({
-            "ID": "PreviewPanel",
-            "Weight": 0,
-            "Spacing": 6,
-            "Hidden": not PREVIEW_DEFAULT,
-            "StyleSheet": CARD_STYLESHEET,
-        }, [
-            _section_label(ui, "Start / AI End preview"),
-            ui.HGroup({"Weight": 0, "Spacing": 8}, [
-                ui.Label({"ID": "PreviewStart", "Text": "Start", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-                ui.Label({"ID": "PreviewEnd", "Text": "AI End", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
-            ]),
-            ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "ApprovePreview", "Text": "Approve & Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
-                ui.Button({"ID": "RegeneratePreview", "Text": "Regenerate", "Enabled": False}),
-                ui.Button({"ID": "CancelPreview", "Text": "Cancel", "Enabled": False}),
-            ]),
-        ]),
         _left_row(
             ui,
             ui.Label({
@@ -1352,6 +1353,12 @@ def build_effects_page(ui, duration_kind):
             }),
             _duration_widget_element(ui, duration_kind, widget_id="EffectsDuration"),
         ),
+        ui.CheckBox({
+            "ID": "PreviewCheck",
+            "Text": "Preview AI end frame before sending to Kling",
+            "Checked": PREVIEW_DEFAULT,
+            "Weight": 0,
+        }),
         ui.Label({
             "ID": "ImageStatus",
             "Text": "Image Generation (Nano Banana)  ·  Idle",
@@ -1370,6 +1377,25 @@ def build_effects_page(ui, duration_kind):
             ui.Button({"ID": "EffectsGenerate", "Text": "Generate", "StyleSheet": ACCENT_BUTTON}),
             ui.Button({"ID": "EffectsStop", "Text": "Stop", "Enabled": False}),
             ui.Button({"ID": "EffectsClose", "Text": "Close"}),
+        ]),
+        # Last on the page, so hiding it leaves no hole between other controls.
+        ui.VGroup({
+            "ID": "PreviewPanel",
+            "Weight": 0,
+            "Spacing": 6,
+            "Hidden": not PREVIEW_DEFAULT,
+            "StyleSheet": CARD_STYLESHEET,
+        }, [
+            _section_label(ui, "Start / AI End preview"),
+            ui.HGroup({"Weight": 0, "Spacing": 8}, [
+                ui.Label({"ID": "PreviewStart", "Text": "Start image", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+                ui.Label({"ID": "PreviewEnd", "Text": "AI end image", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
+            ]),
+            ui.HGroup({"Weight": 0}, [
+                ui.Button({"ID": "ApprovePreview", "Text": "Approve && Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
+                ui.Button({"ID": "RegeneratePreview", "Text": "Regenerate", "Enabled": False}),
+                ui.Button({"ID": "CancelPreview", "Text": "Cancel", "Enabled": False}),
+            ]),
         ]),
     ])
 
@@ -1566,14 +1592,15 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
     children.extend([
         ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Advanced"),
-            ui.HGroup({"Weight": 0}, [
-                _plain_label(ui, "Model", Weight=0.18),
-                ui.ComboBox({"ID": "Model", "Weight": 0.34}),
-                _plain_label(ui, "Mode", Weight=0.14),
-                ui.ComboBox({"ID": "Mode", "Weight": 0.16}),
-                _plain_label(ui, "Resolution", Weight=0.18),
-                ui.ComboBox({"ID": "Resolution", "Weight": 0.2}),
-            ]),
+            _left_row(
+                ui,
+                _plain_label(ui, "Model"),
+                ui.ComboBox(_compact_combo_attrs("Model", 150)),
+                _plain_label(ui, "Mode"),
+                ui.ComboBox(_compact_combo_attrs("Mode", 80)),
+                _plain_label(ui, "Resolution"),
+                ui.ComboBox(_compact_combo_attrs("Resolution", 90)),
+            ),
         ]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]}),
         ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
@@ -1765,7 +1792,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "in_override": None,
         "out_override": None,
         "preview_job": None,
+        "preview_start": None,
         "preview_end": None,
+        "pending_effects": None,
+        "window_height": None,
+        "shown": False,
         "batch_results": [],
         "batch_failed": [],
         "bins": [],
@@ -1798,12 +1829,38 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         except Exception:
             pass
 
+    def current_effect_workflow():
+        return normalize_effect_workflow(
+            _combo_text(_item(items, "EffectsWorkflow"), DEFAULT_EFFECT_WORKFLOW_LABEL)
+        )
+
     def set_preview_panel_visible(visible=None):
+        available = preview_available(current_effect_workflow())
         if visible is None:
-            visible = bool(state.get("previewing")) or bool(
-                getattr(_item(items, "PreviewCheck"), "Checked", False)
+            visible = bool(state.get("previewing")) or (
+                available and bool(getattr(_item(items, "PreviewCheck"), "Checked", False))
             )
+        set_widget_hidden(_item(items, "PreviewCheck"), not available)
         set_widget_hidden(_item(items, "PreviewPanel"), not visible)
+        # The AI settings do nothing on Speed Ramps and are locked during a review.
+        # Don't use a second Stack for this: Resolve 21.2 merges it with the main
+        # one, or crashes.
+        reviewing = bool(state.get("previewing")) and state["tab"] == TAB_EFFECTS
+        set_widget_hidden(_item(items, "Advanced"), state["tab"] == TAB_RAMPS or reviewing)
+        fit_window(visible and state["tab"] == TAB_EFFECTS)
+
+    def fit_window(review_section):
+        """Make room for the review section, and give it back afterwards."""
+        if not state["shown"]:
+            return
+        if review_section:
+            needed = REVIEW_WINDOW_HEIGHT if state.get("preview_end") else PREVIEW_WINDOW_HEIGHT
+            before = resize_window_height(window, needed, grow_only=True)
+            if state["window_height"] is None:
+                state["window_height"] = before
+        elif state["window_height"] is not None:
+            resize_window_height(window, state["window_height"])
+            state["window_height"] = None
 
     def set_tab(index):
         try:
@@ -1822,6 +1879,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                     stack["CurrentIndex"] = state["tab"]
                 except Exception:
                     pass
+        set_preview_panel_visible()
         persist()
 
     tabs_widget = _item(items, "Tabs")
@@ -1884,11 +1942,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_text(_item(items, status_id), status_text)
         return percent
 
-    def current_effect_workflow():
-        return normalize_effect_workflow(
-            _combo_text(_item(items, "EffectsWorkflow"), DEFAULT_EFFECT_WORKFLOW_LABEL)
-        )
-
     def current_batch_mode():
         return _combo_text(_item(items, "BatchMode"), BATCH_MODE_CAMERA)
 
@@ -1917,6 +1970,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_hidden(_item(items, "EffectsBrowseSource"), (not still_mode) and state.get("tab") == TAB_EFFECTS)
         apply_effects_thumb_mode(items, workflow)
         preview_ready = bool(state.get("previewing"))
+        if preview_ready:
+            # Nothing but the review, and the prompt Regenerate uses, until it's settled.
+            for widget_id in GENERATION_CONTROL_IDS:
+                set_widget_enabled(_item(items, widget_id), widget_id == "CustomPrompt")
         set_widget_enabled(_item(items, "ApprovePreview"), preview_ready)
         set_widget_enabled(_item(items, "RegeneratePreview"), preview_ready)
         set_widget_enabled(_item(items, "CancelPreview"), preview_ready)
@@ -1942,8 +1999,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         )
         set_widget_text(_item(items, "InThumb"), in_text)
         set_widget_text(_item(items, "OutThumb"), out_text)
-        set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("before")) or "Start")
-        set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI End")
+        set_widget_text(_item(items, "PreviewStart"), preview_html(state.get("preview_start")) or "Start image")
+        set_widget_text(_item(items, "PreviewEnd"), preview_html(state.get("preview_end")) or "AI end image")
 
     def clear_loaded_source():
         state["source"] = None
@@ -1975,10 +2032,31 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         log(f"{log_prefix}: {summary}")
         return summary
 
+    def follow_project():
+        """Switch to the project open in Resolve, unless a job still needs the old one."""
+        if state["running"] or state["previewing"] or not bridge.follow_project():
+            return False
+        clear_loaded_source()
+        state["batch_failed"] = []
+        set_widget_enabled(_item(items, "RetryFailed"), False)
+        log(f"Now using project {bridge.project_name()}")
+        list_bins()
+        return True
+
+    def project_changed_before_run():
+        """Never spend credits on a source or bin the user has not seen yet."""
+        if not follow_project():
+            return False
+        if state["tab"] != TAB_BATCH:
+            refresh_source()
+        log("Nothing was generated. Check the source or bin, then click Generate again.")
+        return True
+
     def refresh_source(_event=None):
-        if state["running"]:
+        if state["running"] or state["previewing"]:
             return
         try:
+            follow_project()
             workflow = current_effect_workflow()
             if state.get("tab") == TAB_CAMERA:
                 source = bridge.detect_camera_source()
@@ -1993,12 +2071,13 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         sync_effect_controls()
 
     def browse_still(_event=None):
-        if state["running"]:
+        if state["running"] or state["previewing"]:
             return
         if not still_source_mode(state.get("tab"), current_effect_workflow()):
             log("Browse is available for photo workflows")
             return
         try:
+            follow_project()
             path = request_image_file(fusion)
             if not path:
                 return
@@ -2009,6 +2088,14 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         sync_effect_controls()
 
     def refresh_bins(_event=None):
+        try:
+            follow_project()
+        except Exception as error:
+            log(f"Bin refresh failed: {error}")
+            return
+        list_bins()
+
+    def list_bins():
         try:
             bins = bridge.list_bins()
             state["bins"] = bins
@@ -2033,14 +2120,25 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_text(_item(items, "BatchCount"), f"{len(stills)} stills found")
         return stills
 
-    def finish_run(stage="Idle", percent=0):
-        state["running"] = False
+    def stop_timer():
         timer = state.get("timer")
         if timer is not None:
             try:
                 timer.Stop()
             except Exception:
                 pass
+
+    def clear_preview():
+        state["previewing"] = False
+        state["preview_job"] = None
+        state["preview_start"] = None
+        state["preview_end"] = None
+        state["pending_effects"] = None
+        update_thumbs()
+
+    def finish_run(stage="Idle", percent=0):
+        state["running"] = False
+        stop_timer()
         state["stage"] = stage
         state["moving"] = False
         if percent >= 100:
@@ -2098,14 +2196,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             elif kind == "preview":
                 state["previewing"] = True
                 state["running"] = False
+                stop_timer()
+                state["preview_start"] = payload.get("start") or state.get("before")
                 state["preview_end"] = payload.get("end")
-                state["before"] = payload.get("start") or state.get("before")
                 state["preview_job"] = payload.get("jobId")
                 update_thumbs()
                 refresh_image_progress(stage="Ready for review", percent=100)
                 set_generation_controls(items, running=False)
                 sync_effect_controls()
-                log("AI end frame ready for review")
+                log("AI end frame ready for review. Approve it to send it to Kling.")
             elif kind == "batch":
                 set_widget_text(_item(items, "BatchOverall"), payload.get("label") or "0 / 0")
                 if payload.get("results") is not None:
@@ -2124,12 +2223,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             elif kind == "error":
                 error, details = payload
                 log(f"Generate failed: {error}")
-                if details:
+                if details and not isinstance(error, BackendOfflineError):
                     log(details)
                 finished = True
                 outcome = "error"
         if finished:
-            state["previewing"] = False
+            clear_preview()
             if outcome == "done":
                 finish_run(stage="Complete", percent=100)
             elif outcome == "stopped":
@@ -2202,6 +2301,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         )
         raise_if_stopped(state["stop"].is_set)
         state["events"].put(("log", f"Downloaded {dest}"))
+        bridge.require_project(saved_path=dest)
         state["events"].put(("progress", {"status": "processing", "progress": 98, "stageLabel": "Remuxing & Importing to Resolve"}))
         bridge.import_clip(dest, append=append, bin_name=bin_name)
         return dest
@@ -2228,6 +2328,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if state["running"] or state["previewing"]:
             return
         try:
+            if project_changed_before_run():
+                return
             if (not state.get("before")) or source_is_timeline(state.get("source")):
                 refresh_source()
             if source_is_timeline(state.get("source")):
@@ -2283,6 +2385,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if state["running"] or state["previewing"]:
             return
         try:
+            if project_changed_before_run():
+                return
             if not state.get("before"):
                 refresh_source()
             if not state.get("before"):
@@ -2325,6 +2429,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
         def progress(task):
             state["events"].put(("progress", task))
+
+        state["preview_start"] = None
+        state["preview_end"] = None
+        state["pending_effects"] = dict(request)
+        update_thumbs()
 
         def worker():
             try:
@@ -2384,7 +2493,6 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                             }))
                         if plan["preview"]:
                             state["events"].put(("preview", {"start": start_path, "end": end_path, "jobId": None}))
-                            state["pending_effects"] = {**request, "end_path": end_path}
                             return
                     result = client.generate(
                         start_path=start_path,
@@ -2426,10 +2534,15 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def approve_preview(_event=None):
         if not state.get("previewing"):
             return
+        try:
+            bridge.require_project()
+        except Exception as error:
+            log(f"Not sent to Kling: {error}. Open it, then approve")
+            return
         pending = state.get("pending_effects") or {}
         job_id = state.get("preview_job")
         end_path = state.get("preview_end")
-        start_path = state.get("before")
+        start_path = pending.get("start_path") or state.get("before")
         settings = current_settings(TAB_EFFECTS)
 
         def progress(task):
@@ -2481,6 +2594,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         custom = _line_text(_item(items, "CustomPrompt"), "")
         job_id = state.get("preview_job")
         pending = state.get("pending_effects") or {}
+        shown = {"start": state.get("preview_start"), "end": state.get("preview_end")}
 
         def worker():
             try:
@@ -2502,10 +2616,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                         season_pair=pending.get("season_pair") or "summer-autumn",
                         custom_prompt=custom,
                     )
-                    state["pending_effects"] = {**pending, "end_path": generated["path"], "custom_prompt": custom}
-                    state["events"].put(("preview", {"start": state.get("before"), "end": generated["path"], "jobId": None}))
+                    pending["custom_prompt"] = custom
+                    state["events"].put(("preview", {"start": pending.get("start_path") or state.get("before"), "end": generated["path"], "jobId": None}))
             except Exception as error:
-                state["events"].put(("error", (error, traceback.format_exc())))
+                # Keep the image already made; the clip behind it cost credits.
+                state["events"].put(("log", f"Regenerate failed: {error}"))
+                state["events"].put(("preview", {**shown, "jobId": job_id}))
 
         start_worker(worker)
 
@@ -2517,13 +2633,18 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 client.cancel_active_job()
             except Exception:
                 pass
-        state["previewing"] = False
-        state["preview_job"] = None
+        clear_preview()
         finish_run(stage="Cancelled", percent=0)
         log("Preview cancelled")
 
     def generate_batch(retry=False):
-        if state["running"]:
+        if state["running"] or state["previewing"]:
+            return
+        try:
+            if project_changed_before_run():
+                return
+        except Exception as error:
+            log(f"Batch failed: {error}")
             return
         items_to_run = state.get("batch_failed") if retry else update_batch_count()
         if retry:
@@ -2555,6 +2676,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
                 def process_one(item, index, total):
                     raise_if_stopped(state["stop"].is_set)
+                    bridge.require_project()
                     state["events"].put(("batch", {"label": batch_progress_label(index - 1, total)}))
                     start_path = item["path"]
                     duration = settings["duration"]
@@ -2708,9 +2830,13 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in range(len(TAB_LABELS)):
             index = state["tab"]
         set_tab(index)
+        try:
+            follow_project()
+        except Exception as error:
+            log(f"Could not read the open project: {error}")
         update_source_placeholders()
         sync_effect_controls()
-        if index == TAB_CAMERA and source_is_timeline(state.get("source")):
+        if index == TAB_CAMERA and source_is_timeline(state.get("source")) and not state["previewing"]:
             clear_loaded_source()
         if index in (TAB_CAMERA, TAB_EFFECTS) and not state["running"]:
             refresh_source()
@@ -2943,6 +3069,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     apply_window_layout(window)
     window.Show()
     apply_window_layout(window)
+    state["shown"] = True
+    set_preview_panel_visible()
     configure_duration_widget(items, model, duration_kind, "Duration", "DurationLabel")
     configure_duration_widget(items, model, duration_kind, "EffectsDuration", "EffectsDurationLabel")
     configure_duration_widget(items, model, duration_kind, "BatchDuration", "BatchDurationLabel")

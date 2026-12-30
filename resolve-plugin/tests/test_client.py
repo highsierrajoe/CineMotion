@@ -4,7 +4,7 @@ import sys
 import unittest
 from io import BytesIO
 from unittest import mock
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -57,6 +57,13 @@ class CineMotionClientTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as raised:
                 client._backend("POST", "/api/generate-video", json_body={"prompt": "x"})
         self.assertEqual(str(raised.exception), "HTTP 400: upstream unavailable")
+
+    def test_backend_that_is_not_running_is_explained(self):
+        client = CineMotionClient(backend_url="http://localhost:3001")
+        refused = URLError(ConnectionRefusedError(61, "Connection refused"))
+        with mock.patch("urllib.request.urlopen", side_effect=refused):
+            with self.assertRaisesRegex(RuntimeError, "server is not running.*node server.js"):
+                client._backend("GET", "/health")
 
     def test_backend_poll_stops_when_cancel_requested(self):
         client = CineMotionClient(backend_url="https://backend.test")

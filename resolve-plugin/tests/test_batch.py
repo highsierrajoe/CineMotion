@@ -108,7 +108,7 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(
             BATCH_MODE_LABELS,
             (
-                "Camera Motion",
+                "Image to Video",
                 "Image → Camera Move → AI Effect",
                 "Static Image → AI Effect",
                 "Video Clip → AI Effect",

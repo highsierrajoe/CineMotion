@@ -13,7 +13,7 @@ TAB_CAMERA = 0
 TAB_EFFECTS = 1
 TAB_BATCH = 2
 TAB_RAMPS = 3
-TAB_LABELS = ("Camera Motion", "AI Effects & Transitions", "Batch Bin", "Speed Ramps")
+TAB_LABELS = ("Image to Video", "AI Effects", "Batch Bin", "Speed Ramps")
 
 WORKFLOW_IMAGE_MOVE_EFFECT = "Image → Camera Move → AI Effect"
 WORKFLOW_VIDEO_EFFECT = "Video Clip → AI Effect"
@@ -25,7 +25,7 @@ EFFECT_WORKFLOW_LABELS = (
 )
 DEFAULT_EFFECT_WORKFLOW_LABEL = WORKFLOW_IMAGE_MOVE_EFFECT
 
-BATCH_MODE_CAMERA = "Camera Motion"
+BATCH_MODE_CAMERA = "Image to Video"
 BATCH_MODE_IMAGE_MOVE = WORKFLOW_IMAGE_MOVE_EFFECT
 BATCH_MODE_STATIC = WORKFLOW_STATIC_EFFECT
 BATCH_MODE_VIDEO = WORKFLOW_VIDEO_EFFECT
@@ -89,6 +89,11 @@ def normalize_effect_workflow(value):
     return aliases.get(lowered, DEFAULT_EFFECT_WORKFLOW_LABEL)
 
 
+def preview_available(workflow):
+    """The AI end frame can be reviewed only when it comes from a still photo."""
+    return normalize_effect_workflow(workflow) in {WORKFLOW_IMAGE_MOVE_EFFECT, WORKFLOW_STATIC_EFFECT}
+
+
 def camera_motion_enabled(source=None, preset=None, workflow=None):
     """Camera Move is clickable for the Image → Camera Move → AI Effect workflow."""
     if workflow is not None:
@@ -125,7 +130,7 @@ def uses_moving_effect(workflow, motion):
     )
 
 
-def preview_html(path, width=270):
+def preview_html(path, width=240):
     if not path:
         return ""
     uri = path if str(path).startswith("file:") else f"file://{path}"
@@ -474,7 +479,7 @@ def plan_generation(
             "needs_end_frame": True,
             "moving_twilight": False,
             "moving_effect": False,
-            "preview": bool(preview),
+            "preview": False,
             "use_clip_motion": True,
             "custom_prompt": custom,
             "timelapse_motion": "none",

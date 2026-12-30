@@ -186,7 +186,7 @@ class LayoutTests(unittest.TestCase):
         source = inspect.getsource(run_ui)
         self.assertIn('state["tab"]', source)
         self.assertIn("pause_for_preview", source)
-        self.assertIn("Approve & Send to Kling", inspect.getsource(build_effects_page))
+        self.assertIn("Approve && Send to Kling", inspect.getsource(build_effects_page))
         self.assertIn("Retry Failed", inspect.getsource(build_batch_page))
         self.assertNotIn("Stack.CurrentIndex", source.replace('stack.CurrentIndex = state["tab"]', ""))
 
@@ -202,11 +202,25 @@ class LayoutTests(unittest.TestCase):
         self.assertIn('stack.CurrentIndex = state["tab"]', source)
 
     def test_tab_labels_escape_ampersand_for_qt_mnemonics(self):
-        self.assertEqual(TAB_LABELS[1], "AI Effects & Transitions")
-        self.assertEqual(tab_bar_label(TAB_LABELS[1]), "AI Effects && Transitions")
-        self.assertEqual(tab_bar_label("Camera Motion"), "Camera Motion")
+        self.assertEqual(TAB_LABELS, ("Image to Video", "AI Effects", "Batch Bin", "Speed Ramps"))
+        self.assertEqual(tab_bar_label("Stills & Video"), "Stills && Video")
+        self.assertEqual(tab_bar_label("AI Effects"), "AI Effects")
         source = inspect.getsource(run_ui)
         self.assertIn("tab_bar_label", source)
+
+    def test_window_has_one_main_stack(self):
+        # A second one made Resolve 21.2 lose the AI settings, then crash.
+        ids = [
+            (node.get("spec") or {}).get("ID") if isinstance(node, dict) else getattr(node, "ID", None)
+            for node in _walk(build_main_layout(FakeUI()))
+        ]
+        self.assertEqual([name for name in ids if str(name).endswith("Stack")], ["Stack", "EffectsThumbStack"])
+
+    def test_source_text_has_room_above_the_thumbnail(self):
+        layout = build_main_layout(FakeUI())
+        for name in ("SourceSummary", "EffectsSourceSummary"):
+            label = _find_by_id(layout, name)
+            self.assertGreaterEqual(label.MinimumSize[1], 50)
 
     def test_card_stylesheet_does_not_cascade_borders_onto_labels(self):
         self.assertIn("QLabel", CARD_STYLESHEET)

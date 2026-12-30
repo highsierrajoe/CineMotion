@@ -139,13 +139,39 @@ class ResolveBridge:
         if resolve is None:
             raise ResolveBridgeError("DaVinci Resolve is not running")
         self.resolve = resolve
-        self.project = resolve.GetProjectManager().GetCurrentProject()
-        if not self.project:
+        self._bind(self._open_project())
+
+    def _open_project(self):
+        project = self.resolve.GetProjectManager().GetCurrentProject()
+        if not project:
             raise ResolveBridgeError("No Resolve project is open")
-        self.media_pool = self.project.GetMediaPool()
+        return project
+
+    @staticmethod
+    def _project_key(project):
+        return _call(project, "GetUniqueId") or _call(project, "GetName")
+
+    def _bind(self, project):
+        self.project = project
+        self.media_pool = project.GetMediaPool()
+        self._key, self._name = self._project_key(project), _call(project, "GetName")
+
+    def follow_project(self):
+        """Use the project that is open now. Returns True when it is another one."""
+        project = self._open_project()
+        changed = self._project_key(project) != self._key
+        self._bind(project)
+        return changed
+
+    def require_project(self, saved_path=None):
+        """Stop before touching Resolve if the user has opened another project."""
+        if self._project_key(self._open_project()) == self._key:
+            return
+        saved = f"The clip was saved to {saved_path}. " if saved_path else ""
+        raise ResolveBridgeError(f"{saved}This belongs to {self.project_name()}, which is no longer the open project")
 
     def project_name(self):
-        return self.project.GetName() or "Untitled"
+        return _call(self.project, "GetName") or self._name or "Untitled"
 
     def fps(self):
         timeline = self.project.GetCurrentTimeline()
@@ -577,7 +603,7 @@ class ResolveBridge:
         return source
 
     def detect_camera_source(self):
-        """Detect the Camera Motion source from the Media Pool only; never from the timeline."""
+        """Detect the Image to Video source from the Media Pool only; never from the timeline."""
         selected = self.selected_media_clips()
         still = None
         video = None

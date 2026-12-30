@@ -398,6 +398,19 @@ describe('moving twilight orchestrator', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
+  it('keeps the earlier end frame ready to approve when regenerating fails', async () => {
+    const overrides = { pauseForPreview: true };
+    const { jobs, job, dir, orchestrator } = await runPipeline(overrides);
+    overrides.failEndFrame = true;
+    await assert.rejects(orchestrator.regenerateEndFrame(job.id, 'Add a moon.'), /quota/i);
+    assert.equal(jobs.get(job.id).status, 'awaiting_preview');
+    assert.equal(jobs.get(job.id).previewReady, true);
+    orchestrator.continueJob(job.id);
+    await jobs.get(job.id).pending;
+    assert.equal(jobs.get(job.id).status, 'completed');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
   it('runs the four-stage pipeline for virtual staging and other effect presets', async () => {
     const { job, calls, dir } = await runPipeline({
       transition: 'virtual-staging',

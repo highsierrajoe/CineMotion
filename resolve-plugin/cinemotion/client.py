@@ -48,6 +48,14 @@ def _encode_multipart(fields, files):
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
 
 
+class BackendOfflineError(RuntimeError):
+    def __init__(self, url):
+        super().__init__(
+            f"The CineMotion server is not running at {url}. Start it in Terminal with: "
+            "cd ~/Documents/CineMotion/backend && nohup node server.js > /tmp/cinemotion-backend.log 2>&1 < /dev/null &"
+        )
+
+
 class CineMotionClient:
     def __init__(self, backend_url=None, kling=None, gemini=None):
         self.backend_url = (backend_url or os.environ.get("CINEMOTION_API_URL") or "").rstrip("/")
@@ -80,6 +88,10 @@ class CineMotionClient:
             except json.JSONDecodeError:
                 parsed = {}
             raise RuntimeError(f"HTTP {err.code}: {parsed.get('error') or parsed.get('message') or body}") from err
+        except urllib.error.URLError as err:
+            if isinstance(err.reason, ConnectionRefusedError):
+                raise BackendOfflineError(self.backend_url) from err
+            raise
 
     def generate(self, start_path, feature="camera", duration=3, resolution="1080p", mode="pro",
                  model=None, movement="dolly-forward", transition="day-to-night",

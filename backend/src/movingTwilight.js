@@ -468,18 +468,33 @@ function createMovingTwilightOrchestrator(options = {}) {
       customPrompt: nextCustom,
     });
     setStage(jobId, 3);
-    const generated = await endFrames.generate({
-      startImage: lastDayFrame,
-      prompt: endPrompt,
-      aspectRatio: job.pauseParams?.settings?.aspectRatio || job.settings?.aspectRatio,
-      width: lastDayFrame.width,
-      height: lastDayFrame.height,
-    });
-    if (!generated?.buffer) {
-      throw new EndFrameError('Twilight end-frame generation returned no image.', {
-        status: 502,
-        provider: generated?.provider,
+    let generated;
+    try {
+      generated = await endFrames.generate({
+        startImage: lastDayFrame,
+        prompt: endPrompt,
+        aspectRatio: job.pauseParams?.settings?.aspectRatio || job.settings?.aspectRatio,
+        width: lastDayFrame.width,
+        height: lastDayFrame.height,
       });
+      if (!generated?.buffer) {
+        throw new EndFrameError('Twilight end-frame generation returned no image.', {
+          status: 502,
+          provider: generated?.provider,
+        });
+      }
+    } catch (error) {
+      // Go back to the review, so the image already made can still be approved.
+      if (jobs.get(jobId)?.status === 'processing') {
+        jobs.update(jobId, {
+          status: 'awaiting_preview',
+          previewReady: true,
+          stage: PREVIEW_STAGE.stage,
+          stageLabel: PREVIEW_STAGE.stageLabel,
+          progress: PREVIEW_STAGE.progress,
+        });
+      }
+      throw error;
     }
     await fs.writeFile(job.twilightFramePath, generated.buffer);
     await fs.writeFile(job.endPreviewPath, generated.buffer);
