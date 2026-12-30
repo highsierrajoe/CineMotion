@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+import zipfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -157,7 +158,8 @@ class Timeline:
 
         Timeline.exported = self
         write_drt(path, [
-            (item.GetName(), item.start, self.blobs.get(item.start, PLAIN)) for item in self.items if item.kind == "video"
+            (item.GetName(), item.start, self.blobs.get(item.start, PLAIN), item.length)
+            for item in self.GetItemListInTrack("video", 1) if item.kind == "video"
         ])
         return True
 
@@ -247,6 +249,11 @@ class App:
         maps = sr.read_timemaps(path)
         items = [item.copy() for item in self.original]
         created = Timeline(self, "import", items, self.main.audio)
+        with zipfile.ZipFile(path) as archive:
+            clips = sr._CLIP_RE.findall(archive.read("SeqContainer/a.xml").decode())
+        for item, xml in zip([item for item in created.items if item.kind == "video"], clips):
+            item.start = int(sr._START_RE.search(xml).group(1))
+            item.length = int(sr._DURATION_RE.search(xml).group(0)[10:-11])
         created.items[1].linked = [Item(Media(self, "b-audio"), 86448, 48)]
         created.blobs = {start: blobs[0].hex() for (_, start), blobs in maps.items() if len(blobs[0]) > 9}
         self.timelines.append(created)
@@ -378,6 +385,83 @@ class InPlaceTests(unittest.TestCase):
         self.panel.redo()
         self.command_z(first)
         self.assertIn("Redid", self.panel.redo())
+
+    def lay_long_clips(self):
+        for index, item in enumerate(self.app.main.items):
+            item.start, item.length = 86400 + 240 * index, 240
+        self.app.main.audio[0].start, self.app.main.audio[0].length = 86640, 240
+        self.app.main.timecode = "01:00:10:00"
+        self.app.original = [item.copy() for item in self.app.main.items]
+        self.panel.settings = settings_from_values([0, 0, 0, 0], True)
+
+    def test_whole_clips_shrink_and_leave_a_gap(self):
+        self.lay_long_clips()
+        self.assertIn("240 and 240 frames become 37 and 35", self.panel.check())
+        self.assertIn("gap after the whip", self.panel.apply()[1])
+        self.assertEqual(
+            [entry[:3] for entry in self.layout()], [("Whip a", 86400, 72), ("c", 86880, 240), ("d", 87120, 240)]
+        )
+
+    def test_redo_changes_the_length_of_whole_clips(self):
+        self.lay_long_clips()
+        self.panel.apply()
+        self.app.main.timecode = "01:00:01:00"
+        self.panel.settings = settings_from_values([10, 0, -5, 0], True)
+        self.assertIn("Redid 01:00:01:23", self.panel.redo())
+        self.assertEqual(self.layout()[0][:3], ("Whip a", 86400, 77))
+
+    def test_redo_does_not_overwrite_a_clip_moved_into_the_gap(self):
+        self.lay_long_clips()
+        self.panel.apply()
+        self.app.main.timecode = "01:00:01:00"
+        self.app.main.items[0].start = 86472
+        before = self.layout()
+        self.panel.settings = settings_from_values([10, 0, 0, 0], True)
+        with self.assertRaisesRegex(sr.SpeedRampError, "would run into c"):
+            self.panel.redo()
+        self.assertEqual(self.layout(), before)
+        self.panel.settings = settings_from_values([-10, 0, 0, 0], True)
+        self.assertIn("Redid", self.panel.redo())
+        self.assertEqual([entry[:2] for entry in self.layout()], [("Whip a", 86400), ("c", 86472), ("d", 87120)])
+
+    def test_failed_redo_puts_the_previous_whip_back(self):
+        self.lay_long_clips()
+        self.panel.apply()
+        before = self.layout()
+        self.app.fail_appends = 1
+        with self.assertRaisesRegex(sr.SpeedRampError, "previous whip was put back"):
+            self.panel.redo()
+        self.assertEqual(self.layout(), before)
+        self.assertIn("Redid", self.panel.redo())
+
+    def test_failed_whole_clip_whip_puts_the_originals_back(self):
+        self.lay_long_clips()
+        before = self.layout()
+        self.app.fail_appends = 1
+        with self.assertRaisesRegex(sr.SpeedRampError, "Your original clips were put back"):
+            self.panel.apply()
+        self.assertEqual(self.layout(), before)
+
+    def test_whole_clips_never_touch_a_transition(self):
+        self.lay_long_clips()
+        self.panel.in_place = False
+        self.app.main.items.append(Item(None, 86390, 20, kind="transition"))
+        with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
+            self.panel.apply()
+
+    def test_whole_clips_in_a_new_timeline(self):
+        self.lay_long_clips()
+        self.panel.in_place = False
+        self.assertIn("new timeline", self.panel.apply()[1])
+        self.assertEqual(
+            [(item.start, item.length) for item in self.app.current.GetItemListInTrack("video", 1)],
+            [(86400, 37), (86437, 35), (86880, 240), (87120, 240)],
+        )
+
+    def test_backup_copies_are_left_alone(self):
+        self.app.main.name = "Edit (before whips)"
+        with self.assertRaisesRegex(sr.SpeedRampError, "backup copy. Open Edit first"):
+            self.panel.apply()
 
 
 if __name__ == "__main__":

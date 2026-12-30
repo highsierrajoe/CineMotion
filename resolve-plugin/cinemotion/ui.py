@@ -1525,7 +1525,10 @@ def build_ramps_page(ui):
             "MinimumSize": [0, 64],
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
-        ui.CheckBox({"ID": "RampInPlace", "Text": "Keep on this timeline (off: put whips in a new timeline)", "Checked": True, "Weight": 0}),
+        ui.HGroup({"Weight": 0, "Spacing": 16}, [
+            ui.CheckBox({"ID": "RampInPlace", "Text": "Keep on this timeline (off: new timeline)", "Checked": True, "Weight": 0}),
+            ui.CheckBox({"ID": "RampWholeClip", "Text": "Use whole clips (each becomes about 1.5 s)", "Checked": False, "Weight": 0}),
+        ]),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
             ui.Button({"ID": "RampRedo", "Text": "Redo Whip"}),
@@ -1774,6 +1777,9 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def ramp_in_place():
         return bool(getattr(_item(items, "RampInPlace"), "Checked", True))
 
+    def ramp_whole_clip():
+        return bool(getattr(_item(items, "RampWholeClip"), "Checked", False))
+
     def persist():
         try:
             save_prefs({
@@ -1787,6 +1793,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 "tab": state["tab"],
                 "ramp": list(state["ramp"]),
                 "ramp_in_place": ramp_in_place(),
+                "ramp_whole_clip": ramp_whole_clip(),
             })
         except Exception:
             pass
@@ -2713,6 +2720,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     ramp_panel = RampPanel(lambda: ResolveBridge(resolve))
     if _item(items, "RampInPlace") is not None:
         items["RampInPlace"].Checked = bool(prefs.get("ramp_in_place", True))
+    if _item(items, "RampWholeClip") is not None:
+        items["RampWholeClip"].Checked = bool(prefs.get("ramp_whole_clip", False))
 
     def ramp_action(action, target="RampCut"):
         if state["running"]:
@@ -2730,7 +2739,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
     def show_ramp_settings():
-        ramp_panel.settings = settings_from_values(state["ramp"])
+        ramp_panel.settings = settings_from_values(state["ramp"], ramp_whole_clip())
         for field, value in zip(RAMP_FIELDS, state["ramp"]):
             set_widget_text(_item(items, field), format_frames(value))
 
@@ -2779,6 +2788,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ramp_action(run, target="RampStatus")
 
     def ramp_mode(_event=None):
+        ramp_typed()
         persist()
         ramp_action(ramp_panel.check)
 
@@ -2837,6 +2847,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("RampApply", ramp_apply),
         ("RampRedo", ramp_redo),
         ("RampInPlace", ramp_mode),
+        ("RampWholeClip", ramp_mode),
         ("RampReset", ramp_reset),
         *((f"{field}Down", ramp_step(index, -1)) for index, field in enumerate(RAMP_FIELDS)),
         *((f"{field}Up", ramp_step(index, 1)) for index, field in enumerate(RAMP_FIELDS)),
