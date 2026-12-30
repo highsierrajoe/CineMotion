@@ -339,6 +339,22 @@ class PreviewFlowTests(unittest.TestCase):
         self.run_window(video, still=False)
         self.run_window(unchecked)
 
+    def test_server_that_is_not_running_is_one_plain_line(self):
+        def script():
+            self.choose(WORKFLOW_STATIC_EFFECT)
+
+            def offline(*_args, **_options):
+                raise plugin_ui.BackendOfflineError("http://localhost:3001")
+
+            self.client.generate_end_frame = offline
+            self.click("EffectsGenerate")
+            self.pump_until(lambda: self.widget("EffectsGenerate").Enabled)
+            shown = str(vars(self.widget("Log")))
+            self.assertIn("server is not running", shown)
+            self.assertNotIn("Traceback", shown)
+
+        self.run_window(script)
+
     def switch_project(self, name, photo):
         self.bridge.open_name, self.bridge.photo = name, photo
 

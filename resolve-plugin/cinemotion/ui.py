@@ -21,7 +21,7 @@ from .batch import (
     run_batch,
     summarize_results,
 )
-from .client import CineMotionClient
+from .client import BackendOfflineError, CineMotionClient
 from .kling import (
     GenerationCancelled,
     clamp_duration,
@@ -1078,8 +1078,9 @@ def _compact_combo_attrs(widget_id, width=None):
     return {
         "ID": widget_id,
         "Weight": 0,
-        "MinimumSize": [width, 28] if width else list(CAMERA_MOVE_COMBO_MIN_SIZE),
-        "MaximumSize": [width, 32] if width else list(CAMERA_MOVE_COMBO_MAX_SIZE),
+        # The AI settings have more padding than other dropdowns, so 28 clips their text.
+        "MinimumSize": [width, 37] if width else list(CAMERA_MOVE_COMBO_MIN_SIZE),
+        "MaximumSize": [width, 40] if width else list(CAMERA_MOVE_COMBO_MAX_SIZE),
     }
 
 
@@ -2222,7 +2223,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             elif kind == "error":
                 error, details = payload
                 log(f"Generate failed: {error}")
-                if details:
+                if details and not isinstance(error, BackendOfflineError):
                     log(details)
                 finished = True
                 outcome = "error"
