@@ -213,18 +213,15 @@ class LayoutTests(unittest.TestCase):
         # Resolve merges sibling Stacks into one, which hides the pages of both.
         found = []
 
-        def check(widget):
-            if isinstance(widget, (list, tuple)):
-                for child in widget:
-                    check(child)
-                return
-            children = getattr(widget, "children", None) or []
-            stacks = [child for child in children if str(getattr(child, "spec", {}).get("ID")).endswith("Stack")]
+        def parts(widget):
+            if isinstance(widget, dict):
+                return widget.get("spec") or {}, widget.get("children") or []
+            return {"ID": getattr(widget, "ID", None)}, getattr(widget, "children", None) or []
+
+        for widget in _walk(build_main_layout(FakeUI())):
+            stacks = [child for child in parts(widget)[1] if str(parts(child)[0].get("ID")).endswith("Stack")]
             found.extend(stacks)
             self.assertLessEqual(len(stacks), 1)
-            check(children)
-
-        check(build_main_layout(FakeUI()))
         self.assertGreaterEqual(len(found), 3)
 
     def test_tab_labels_escape_ampersand_for_qt_mnemonics(self):
