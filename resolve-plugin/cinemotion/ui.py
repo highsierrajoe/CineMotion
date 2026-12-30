@@ -1563,7 +1563,7 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
         children.append(stack_factory({"ID": "Stack", "Weight": 0}, pages))
     else:
         children.extend(pages)
-    generation = [
+    children.extend([
         ui.VGroup({"ID": "Advanced", "Weight": 0, "Spacing": 6, "StyleSheet": CARD_STYLESHEET}, [
             _section_label(ui, "Advanced"),
             ui.HGroup({"Weight": 0}, [
@@ -1576,22 +1576,8 @@ def build_main_layout(ui, progress_kind=PROGRESS_KIND_STYLED, duration_kind=None
             ]),
         ]),
         ui.TextEdit({"ID": "Log", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]}),
-    ]
-    ramp_log = ui.TextEdit({"ID": "RampLog", "ReadOnly": True, "Weight": 1, "MinimumSize": [0, 88]})
-    if callable(stack_factory):
-        # Speed ramps don't use the AI settings. A hidden widget keeps its
-        # height in Resolve, so that tab gets its own page instead.
-        # Resolve merges two Stacks in the same group into one, so this one has
-        # a group of its own.
-        children.append(ui.VGroup({"ID": "BottomArea", "Weight": 1}, [
-            stack_factory({"ID": "BottomStack", "Weight": 1}, [
-                ui.VGroup({"Spacing": 8}, generation),
-                ui.VGroup({"Spacing": 8}, [ramp_log]),
-            ]),
-        ]))
-    else:
-        children.extend([*generation, ramp_log])
-    children.append(ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}))
+        ui.Button({"ID": "Pump", "Text": "", "Hidden": True, "Weight": 0}),
+    ])
     return [
         ui.VGroup({
             "ID": "Root",
@@ -1827,17 +1813,18 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in range(len(TAB_LABELS)):
             index = 0
         state["tab"] = index
-        for stack_id, page in (("Stack", index), ("BottomStack", int(index == TAB_RAMPS))):
-            stack = _item(items, stack_id)
-            if stack is None:
-                continue
+        stack = _item(items, "Stack")
+        if stack is not None:
             try:
-                stack.CurrentIndex = page
+                stack.CurrentIndex = state["tab"]
             except Exception:
                 try:
-                    stack["CurrentIndex"] = page
+                    stack["CurrentIndex"] = state["tab"]
                 except Exception:
                     pass
+        # Speed ramps don't use the AI settings. Don't use a second Stack here:
+        # Resolve 21.2 merges it with the one above, or crashes.
+        set_widget_hidden(_item(items, "Advanced"), index == TAB_RAMPS)
         persist()
 
     tabs_widget = _item(items, "Tabs")
@@ -2750,7 +2737,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             message = str(error)
         except Exception as error:
             message = f"Speed ramp failed: {error}"
-            append_log_line(_item(items, "RampLog"), message)
+            log(message)
         set_widget_text(_item(items, target), message)
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
@@ -2802,7 +2789,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def ramp_redo(_event=None):
         def run():
             message = ramp_panel.redo()
-            append_log_line(_item(items, "RampLog"), message)
+            log(message)
             return message
 
         ramp_typed()
@@ -2824,7 +2811,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         def run():
             done, message = ramp_panel.apply()
             if done:
-                append_log_line(_item(items, "RampLog"), message)
+                log(message)
             return message
 
         ramp_action(run, target="RampStatus")

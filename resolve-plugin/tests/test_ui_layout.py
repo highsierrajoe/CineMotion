@@ -199,30 +199,7 @@ class LayoutTests(unittest.TestCase):
         source = inspect.getsource(run_ui)
         self.assertIn("CurrentChanged", source)
         self.assertIn("bind_tab_handler", source)
-        self.assertIn('stack.CurrentIndex = page', source)
-
-    def test_speed_ramps_tab_has_no_ai_settings(self):
-        layout = build_main_layout(FakeUI())
-        generation, ramps = _find_by_id(layout, "BottomStack").children
-        for control in ("Model", "Mode", "Resolution", "Log"):
-            self.assertIsNotNone(_find_by_id(generation, control))
-            self.assertIsNone(_find_by_id(ramps, control))
-        self.assertIsNotNone(_find_by_id(ramps, "RampLog"))
-
-    def test_no_group_holds_two_stacks(self):
-        # Resolve merges sibling Stacks into one, which hides the pages of both.
-        found = []
-
-        def parts(widget):
-            if isinstance(widget, dict):
-                return widget.get("spec") or {}, widget.get("children") or []
-            return {"ID": getattr(widget, "ID", None)}, getattr(widget, "children", None) or []
-
-        for widget in _walk(build_main_layout(FakeUI())):
-            stacks = [child for child in parts(widget)[1] if str(parts(child)[0].get("ID")).endswith("Stack")]
-            found.extend(stacks)
-            self.assertLessEqual(len(stacks), 1)
-        self.assertGreaterEqual(len(found), 3)
+        self.assertIn('stack.CurrentIndex = state["tab"]', source)
 
     def test_tab_labels_escape_ampersand_for_qt_mnemonics(self):
         self.assertEqual(TAB_LABELS, ("Image to Video", "AI Effects", "Batch Bin", "Speed Ramps"))
@@ -230,6 +207,17 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(tab_bar_label("AI Effects"), "AI Effects")
         source = inspect.getsource(run_ui)
         self.assertIn("tab_bar_label", source)
+
+    def test_window_has_one_main_stack(self):
+        # A second one made Resolve 21.2 lose the AI settings, then crash.
+        ids = [
+            (node.get("spec") or {}).get("ID") if isinstance(node, dict) else getattr(node, "ID", None)
+            for node in _walk(build_main_layout(FakeUI()))
+        ]
+        self.assertEqual([name for name in ids if str(name).endswith("Stack")], ["Stack", "EffectsThumbStack"])
+
+    def test_ai_settings_are_hidden_only_on_speed_ramps(self):
+        self.assertIn('set_widget_hidden(_item(items, "Advanced"), index == TAB_RAMPS)', inspect.getsource(run_ui))
 
     def test_card_stylesheet_does_not_cascade_borders_onto_labels(self):
         self.assertIn("QLabel", CARD_STYLESHEET)
