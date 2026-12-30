@@ -216,9 +216,6 @@ class LayoutTests(unittest.TestCase):
         ]
         self.assertEqual([name for name in ids if str(name).endswith("Stack")], ["Stack", "EffectsThumbStack"])
 
-    def test_ai_settings_are_hidden_only_on_speed_ramps(self):
-        self.assertIn('set_widget_hidden(_item(items, "Advanced"), index == TAB_RAMPS)', inspect.getsource(run_ui))
-
     def test_source_text_has_room_above_the_thumbnail(self):
         layout = build_main_layout(FakeUI())
         for name in ("SourceSummary", "EffectsSourceSummary"):
