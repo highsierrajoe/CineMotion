@@ -485,7 +485,10 @@ QPushButton {
 QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
 QLabel:disabled { color: #666666; }
 """
-ACCENT_BUTTON = "background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f;"
+ACCENT_BUTTON = """
+QPushButton { background-color: #e07a2f; color: #1b1b1b; font-weight: 600; border: 1px solid #e07a2f; }
+QPushButton:disabled { background-color: #222222; color: #666666; border-color: #2e2e2e; }
+"""
 IMAGE_SOURCE_PLACEHOLDER = "Select a photo in Media Pool and click Refresh, or click Browse..."
 CAMERA_SOURCE_PLACEHOLDER = "Select a photo or source clip in the Media Pool and click Refresh, or click Browse..."
 VIDEO_SOURCE_PLACEHOLDER = "Mark I / O on a video clip in the Source Viewer (or Timeline) and click Refresh."
@@ -1388,7 +1391,7 @@ def build_effects_page(ui, duration_kind):
                 ui.Label({"ID": "PreviewEnd", "Text": "AI end image", "Weight": 0.5, "StyleSheet": PLAIN_LABEL_STYLESHEET}),
             ]),
             ui.HGroup({"Weight": 0}, [
-                ui.Button({"ID": "ApprovePreview", "Text": "Approve & Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
+                ui.Button({"ID": "ApprovePreview", "Text": "Approve && Send to Kling", "Enabled": False, "StyleSheet": ACCENT_BUTTON}),
                 ui.Button({"ID": "RegeneratePreview", "Text": "Regenerate", "Enabled": False}),
                 ui.Button({"ID": "CancelPreview", "Text": "Cancel", "Enabled": False}),
             ]),
@@ -2028,10 +2031,31 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         log(f"{log_prefix}: {summary}")
         return summary
 
+    def follow_project():
+        """Switch to the project open in Resolve, unless a job still needs the old one."""
+        if state["running"] or state["previewing"] or not bridge.follow_project():
+            return False
+        clear_loaded_source()
+        state["batch_failed"] = []
+        set_widget_enabled(_item(items, "RetryFailed"), False)
+        log(f"Now using project {bridge.project_name()}")
+        list_bins()
+        return True
+
+    def project_changed_before_run():
+        """Never spend credits on a source or bin the user has not seen yet."""
+        if not follow_project():
+            return False
+        if state["tab"] != TAB_BATCH:
+            refresh_source()
+        log("Nothing was generated. Check the source or bin, then click Generate again.")
+        return True
+
     def refresh_source(_event=None):
         if state["running"] or state["previewing"]:
             return
         try:
+            follow_project()
             workflow = current_effect_workflow()
             if state.get("tab") == TAB_CAMERA:
                 source = bridge.detect_camera_source()
@@ -2052,6 +2076,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
             log("Browse is available for photo workflows")
             return
         try:
+            follow_project()
             path = request_image_file(fusion)
             if not path:
                 return
@@ -2062,6 +2087,14 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         sync_effect_controls()
 
     def refresh_bins(_event=None):
+        try:
+            follow_project()
+        except Exception as error:
+            log(f"Bin refresh failed: {error}")
+            return
+        list_bins()
+
+    def list_bins():
         try:
             bins = bridge.list_bins()
             state["bins"] = bins
@@ -2267,6 +2300,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         )
         raise_if_stopped(state["stop"].is_set)
         state["events"].put(("log", f"Downloaded {dest}"))
+        bridge.require_project(saved_path=dest)
         state["events"].put(("progress", {"status": "processing", "progress": 98, "stageLabel": "Remuxing & Importing to Resolve"}))
         bridge.import_clip(dest, append=append, bin_name=bin_name)
         return dest
@@ -2293,6 +2327,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if state["running"] or state["previewing"]:
             return
         try:
+            if project_changed_before_run():
+                return
             if (not state.get("before")) or source_is_timeline(state.get("source")):
                 refresh_source()
             if source_is_timeline(state.get("source")):
@@ -2348,6 +2384,8 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if state["running"] or state["previewing"]:
             return
         try:
+            if project_changed_before_run():
+                return
             if not state.get("before"):
                 refresh_source()
             if not state.get("before"):
@@ -2495,6 +2533,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def approve_preview(_event=None):
         if not state.get("previewing"):
             return
+        try:
+            bridge.require_project()
+        except Exception as error:
+            log(f"Not sent to Kling: {error}. Open it, then approve")
+            return
         pending = state.get("pending_effects") or {}
         job_id = state.get("preview_job")
         end_path = state.get("preview_end")
@@ -2596,6 +2639,12 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
     def generate_batch(retry=False):
         if state["running"] or state["previewing"]:
             return
+        try:
+            if project_changed_before_run():
+                return
+        except Exception as error:
+            log(f"Batch failed: {error}")
+            return
         items_to_run = state.get("batch_failed") if retry else update_batch_count()
         if retry:
             items_to_run = [{
@@ -2626,6 +2675,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
                 def process_one(item, index, total):
                     raise_if_stopped(state["stop"].is_set)
+                    bridge.require_project()
                     state["events"].put(("batch", {"label": batch_progress_label(index - 1, total)}))
                     start_path = item["path"]
                     duration = settings["duration"]
@@ -2779,6 +2829,10 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         if index not in range(len(TAB_LABELS)):
             index = state["tab"]
         set_tab(index)
+        try:
+            follow_project()
+        except Exception as error:
+            log(f"Could not read the open project: {error}")
         update_source_placeholders()
         sync_effect_controls()
         if index == TAB_CAMERA and source_is_timeline(state.get("source")) and not state["previewing"]:

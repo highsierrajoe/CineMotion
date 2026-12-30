@@ -186,7 +186,7 @@ class LayoutTests(unittest.TestCase):
         source = inspect.getsource(run_ui)
         self.assertIn('state["tab"]', source)
         self.assertIn("pause_for_preview", source)
-        self.assertIn("Approve & Send to Kling", inspect.getsource(build_effects_page))
+        self.assertIn("Approve && Send to Kling", inspect.getsource(build_effects_page))
         self.assertIn("Retry Failed", inspect.getsource(build_batch_page))
         self.assertNotIn("Stack.CurrentIndex", source.replace('stack.CurrentIndex = state["tab"]', ""))
 

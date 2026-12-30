@@ -91,6 +91,25 @@ class Bridge:
 
     def __init__(self, folder):
         self.folder, self.imported = folder, []
+        self.name = self.open_name = "Scratch"
+        self.photo = "/photos/kitchen.jpg"
+
+    def project_name(self):
+        return self.name
+
+    def follow_project(self):
+        changed, self.name = self.name != self.open_name, self.open_name
+        return changed
+
+    def require_project(self, saved_path=None):
+        if self.name != self.open_name:
+            raise plugin_ui.ResolveBridgeError(f"{saved_path} belongs to {self.name}")
+
+    def list_bins(self):
+        return [{"path": f"{self.name}/photos"}]
+
+    def folder_by_path(self, _path):
+        return None
 
     def output_dir(self):
         return self.folder
@@ -104,7 +123,7 @@ class Bridge:
     detect_camera_source = detect_source
 
     def grab_source_frames(self, _folder, _source):
-        return {"before": "/photos/kitchen.jpg", "after": None if self.still else "/photos/last.jpg"}
+        return {"before": self.photo, "after": None if self.still else "/photos/last.jpg"}
 
     def source_summary(self, _source):
         return "kitchen"
@@ -319,6 +338,49 @@ class PreviewFlowTests(unittest.TestCase):
 
         self.run_window(video, still=False)
         self.run_window(unchecked)
+
+    def switch_project(self, name, photo):
+        self.bridge.open_name, self.bridge.photo = name, photo
+
+    def test_refresh_uses_the_project_that_is_open_now(self):
+        def script():
+            self.choose(WORKFLOW_STATIC_EFFECT)
+            self.switch_project("Annie Dr", "/photos/drone-14.jpg")
+            self.click("EffectsRefreshSource")
+            self.assertIn("drone-14.jpg", self.widget("SourceThumb").Text)
+            self.assertIn("Annie Dr/photos", self.widget("BatchBin").items)
+
+        self.run_window(script)
+
+    def test_generate_does_not_spend_credits_on_an_unseen_source(self):
+        def script():
+            self.choose(WORKFLOW_STATIC_EFFECT, False)
+            self.switch_project("Annie Dr", "/photos/drone-14.jpg")
+            self.click("EffectsGenerate")
+            self.assertEqual(self.client.calls, [])
+            self.assertTrue(self.widget("EffectsGenerate").Enabled)
+            self.click("EffectsGenerate")
+            self.pump_until(lambda: self.bridge.imported)
+            self.assertEqual(self.generated()[0]["start_path"], "/photos/drone-14.jpg")
+
+        self.run_window(script)
+
+    def test_a_review_waits_for_its_own_project(self):
+        def script():
+            self.choose(WORKFLOW_STATIC_EFFECT)
+            self.click("EffectsGenerate")
+            self.pump_until(self.reviewing)
+            self.switch_project("Annie Dr", "/photos/drone-14.jpg")
+            self.open_tab(TAB_EFFECTS)
+            self.click("ApprovePreview")
+            self.assertEqual(self.generated(), [])
+            self.assertTrue(self.reviewing())
+            self.bridge.open_name = "Scratch"
+            self.click("ApprovePreview")
+            self.pump_until(lambda: self.bridge.imported)
+            self.assertEqual(self.generated()[0]["start_path"], "/photos/kitchen.jpg")
+
+        self.run_window(script)
 
     def test_window_grows_for_the_review_and_shrinks_back(self):
         def script():
