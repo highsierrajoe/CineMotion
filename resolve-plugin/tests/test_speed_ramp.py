@@ -122,8 +122,9 @@ class WholeClipTests(unittest.TestCase):
         ))
         self.assertEqual((curve.length, curve.percent, curve.soft), (37, 7975, False))
 
-    def test_second_clip_matches_joe(self):
-        curve = sr.whole_in_curve(0, 522)
+    def test_second_clip_matches_joe_with_a_longer_end(self):
+        self.assertEqual(sr.whole_in_curve(0, 522).length, 73)
+        curve = sr.whole_in_curve(0, 522, 24, sr.Adjust(position=-38))
         self.assertEqual(curve.points, ((0, 0, None), (4, 491, (-4, -491, 21.9, 21.9)), (35, 522, sr.NO_HANDLES)))
         self.assertEqual((curve.length, curve.percent), (35, 12275))
 
@@ -137,7 +138,7 @@ class WholeClipTests(unittest.TestCase):
 
     def test_position_changes_the_finished_length(self):
         self.assertEqual(sr.whole_out_curve(0, 240, 24, sr.Adjust(position=10)).length, 69)
-        self.assertEqual(sr.whole_in_curve(0, 240, 24, sr.Adjust(position=-10)).length, 25)
+        self.assertEqual(sr.whole_in_curve(0, 240, 24, sr.Adjust(position=-10)).length, 63)
         limited = sr.whole_in_curve(0, 240, 24, sr.Adjust(-99, -99))
         self.assertEqual((limited.length, limited.points[1][2][2]), (10, 1))
 
@@ -149,7 +150,7 @@ class WholeClipTests(unittest.TestCase):
         with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
             sr.whole_out_curve(0, 60)
         with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
-            sr.whole_in_curve(0, 38)
+            sr.whole_in_curve(0, 76)
 
 
 class FormatTests(unittest.TestCase):

@@ -40,11 +40,13 @@ MIN_NORMAL = 6
 # "Use whole clip": everything on the timeline plays, squeezed into a few frames.
 # Based on a pair Joe built by hand from 15 s and 22 s clips. The first clip's
 # ease only becomes visible about 18 frames before its keyframe, so 54 frames
-# give the 1.5 seconds of normal speed he wants before the whip.
+# give the 1.5 seconds of normal speed he wants before the whip. The second
+# clip settles about 21 frames after its keyframe, so 69 frames end it with
+# 2 seconds at normal speed, enough to trim.
 WHOLE_BURST = 4
 WHOLE_OUT_NORMAL = 54
 WHOLE_OUT_EASE = 30.5
-WHOLE_IN_NORMAL = 31
+WHOLE_IN_NORMAL = 69
 WHOLE_IN_EASE = 21.9
 
 FRAME_OPTIONS = {"outputType": "encodedString", "encodedImageFormat": "png", "maxDimension": 320}

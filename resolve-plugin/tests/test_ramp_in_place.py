@@ -396,11 +396,11 @@ class InPlaceTests(unittest.TestCase):
 
     def test_whole_clips_shrink_and_leave_a_gap(self):
         self.lay_long_clips()
-        self.assertIn("240 and 240 frames become 59 and 35", self.panel.check())
+        self.assertIn("240 and 240 frames become 59 and 73", self.panel.check())
         self.assertIn("gap after the whip", self.panel.apply()[1])
         self.assertEqual(self.app.main.timecode, "01:00:02:11")
         self.assertEqual(
-            [entry[:3] for entry in self.layout()], [("Whip a", 86400, 94), ("c", 86880, 240), ("d", 87120, 240)]
+            [entry[:3] for entry in self.layout()], [("Whip a", 86400, 132), ("c", 86880, 240), ("d", 87120, 240)]
         )
 
     def test_redo_changes_the_length_of_whole_clips(self):
@@ -409,13 +409,13 @@ class InPlaceTests(unittest.TestCase):
         self.app.main.timecode = "01:00:01:00"
         self.panel.settings = settings_from_values([10, 0, -5, 0], True)
         self.assertIn("Redid 01:00:02:21", self.panel.redo())
-        self.assertEqual(self.layout()[0][:3], ("Whip a", 86400, 99))
+        self.assertEqual(self.layout()[0][:3], ("Whip a", 86400, 137))
 
     def test_redo_does_not_overwrite_a_clip_moved_into_the_gap(self):
         self.lay_long_clips()
         self.panel.apply()
         self.app.main.timecode = "01:00:01:00"
-        self.app.main.items[0].start = 86494
+        self.app.main.items[0].start = 86532
         before = self.layout()
         self.panel.settings = settings_from_values([10, 0, 0, 0], True)
         with self.assertRaisesRegex(sr.SpeedRampError, "would run into c"):
@@ -423,7 +423,7 @@ class InPlaceTests(unittest.TestCase):
         self.assertEqual(self.layout(), before)
         self.panel.settings = settings_from_values([-10, 0, 0, 0], True)
         self.assertIn("Redid", self.panel.redo())
-        self.assertEqual([entry[:2] for entry in self.layout()], [("Whip a", 86400), ("c", 86494), ("d", 87120)])
+        self.assertEqual([entry[:2] for entry in self.layout()], [("Whip a", 86400), ("c", 86532), ("d", 87120)])
 
     def test_failed_redo_puts_the_previous_whip_back(self):
         self.lay_long_clips()
@@ -456,7 +456,7 @@ class InPlaceTests(unittest.TestCase):
         self.assertIn("new timeline", self.panel.apply()[1])
         self.assertEqual(
             [(item.start, item.length) for item in self.app.current.GetItemListInTrack("video", 1)],
-            [(86400, 59), (86459, 35), (86880, 240), (87120, 240)],
+            [(86400, 59), (86459, 73), (86880, 240), (87120, 240)],
         )
 
     def test_backup_copies_are_left_alone(self):

@@ -85,7 +85,7 @@ If the clips have linked audio, it stays where it is but is no longer linked. Un
 
 Turn off **Keep on this timeline** to put the whips in a new timeline instead. Use that when a clip touches a transition, because a whip on the open timeline would lose it.
 
-**Use whole clips** is for long clips you haven't cut down yet. Everything you laid on the timeline plays: the first clip starts with about 1.5 seconds at normal speed before it speeds up, the second settles back to normal, and the rest of both flies by in a few frames. They end up about 2.5 and 1.5 seconds long, and a longer clip gives a faster whip. The first clip keeps its start, and later clips stay where they are, so there is a gap after the whip. With this on, **Keyframe** changes how long the finished clips are, and the tab remembers those numbers separately. It can't be used where a clip touches a transition.
+**Use whole clips** is for long clips you haven't cut down yet. Everything you laid on the timeline plays: the first clip starts with about 1.5 seconds at normal speed before it speeds up, the second ends with about 2 seconds at normal speed so there is some to trim, and the rest of both flies by in a few frames. They end up about 2.5 and 3 seconds long, and a longer clip gives a faster whip. The first clip keeps its start, and later clips stay where they are, so there is a gap after the whip. With this on, **Keyframe** changes how long the finished clips are, and the tab remembers those numbers separately. It can't be used where a clip touches a transition.
 
 **Adjust** changes each side of the whip by whole frames, on top of the default ramp (0):
 
