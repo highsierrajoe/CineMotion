@@ -36,7 +36,6 @@ IN_BURST = 3
 IN_EASE = 21.5
 IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
-BASE_LENGTH = 48  # Clip length on the timeline that the default ramp was made for.
 
 FRAME_OPTIONS = {"outputType": "encodedString", "encodedImageFormat": "png", "maxDimension": 320}
 PLAYHEAD_ATTEMPTS = 10
@@ -91,7 +90,6 @@ class Adjust:
 class WhipSettings:
     outgoing: Adjust = Adjust()
     incoming: Adjust = Adjust()
-    proportional: bool = False  # Size each ramp to its own clip.
 
 
 @dataclass(frozen=True)
@@ -165,11 +163,6 @@ def _scale(fps):
     return float(fps) / BASE_FPS
 
 
-def _size(length, scale, proportional):
-    """How much longer than the default 2-second clip this one is."""
-    return length / (BASE_LENGTH * scale) if proportional else 1.0
-
-
 def _clamp(value, low, high):
     return max(low, min(high, value))
 
@@ -189,19 +182,18 @@ def _adjusted(default_burst, min_burst, default_ease, room, minimum, adjust):
     return burst, normal, base + ease, Adjust(position, ease), position_range, ease_range
 
 
-def whip_out_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust(), proportional=False):
+def whip_out_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
     """100%, ease into a burst near the end, then one frame at 100%."""
     scale = _scale(fps)
-    size = _size(length, scale, proportional)
     tail = max(1, round(OUT_TAIL * scale))
-    default_burst, minimum = max(1, round(OUT_BURST * scale * size)), MIN_NORMAL * scale
+    default_burst, minimum = max(1, round(OUT_BURST * scale)), MIN_NORMAL * scale
     if length - tail - default_burst < minimum:
         raise SpeedRampError("The outgoing clip is too short on the timeline for a whip")
     burst, normal, ease, used, position_range, ease_range = _adjusted(
-        default_burst, OUT_MIN_BURST, OUT_EASE * scale * size, length - tail, minimum, adjust
+        default_burst, OUT_MIN_BURST, OUT_EASE * scale, length - tail, minimum, adjust
     )
     key = hidden + normal
-    burst_source = min(last_source - tail - key, round(OUT_BURST_SOURCE * scale * size))
+    burst_source = min(last_source - tail - key, round(OUT_BURST_SOURCE * scale))
     if burst_source <= burst:
         raise SpeedRampError("The outgoing clip has no spare footage after its out point")
     percent = round(burst_source / burst * 100)
@@ -211,21 +203,20 @@ def whip_out_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust(), p
         (key + burst, key + burst_source, NO_HANDLES),
         (key + burst + tail, key + burst_source + tail, NO_HANDLES),
     )
-    soft = burst_source < OUT_SOFT_SOURCE * scale * size
+    soft = burst_source < OUT_SOFT_SOURCE * scale
     return Curve(points, percent, soft, round(ease), used, position_range, ease_range)
 
 
-def whip_in_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust(), proportional=False):
+def whip_in_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
     """Start in a burst, then ease down to 100%."""
     scale = _scale(fps)
-    size = _size(length, scale, proportional)
-    default_burst, minimum = max(1, round(IN_BURST * scale * size)), MIN_NORMAL * scale
+    default_burst, minimum = max(1, round(IN_BURST * scale)), MIN_NORMAL * scale
     if length - default_burst < minimum:
         raise SpeedRampError("The incoming clip is too short on the timeline for a whip")
     burst, normal, ease, used, position_range, ease_range = _adjusted(
-        default_burst, IN_MIN_BURST, IN_EASE * scale * size, length, minimum, adjust
+        default_burst, IN_MIN_BURST, IN_EASE * scale, length, minimum, adjust
     )
-    burst_source = min(last_source - hidden - normal, round(IN_BURST_SOURCE * scale * size))
+    burst_source = min(last_source - hidden - normal, round(IN_BURST_SOURCE * scale))
     if burst_source <= burst:
         raise SpeedRampError("The incoming clip has no spare footage after its out point")
     percent = round(burst_source / burst * 100)
@@ -235,7 +226,7 @@ def whip_in_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust(), pr
         points.append((hidden, hidden, NO_HANDLES))
     points.append((hidden + burst, hidden + burst_source, (-burst, -burst_source, ease, ease)))
     points.append((hidden + length, hidden + burst_source + normal, NO_HANDLES))
-    soft = burst_source < IN_SOFT_SOURCE * scale * size
+    soft = burst_source < IN_SOFT_SOURCE * scale
     return Curve(tuple(points), percent, soft, round(ease), used, position_range, ease_range)
 
 
@@ -451,8 +442,8 @@ class SpeedRamper:
             cut,
             out_clip,
             in_clip,
-            whip_out_curve(out_clip.hidden, out_clip.length, out_clip.last_source_frame, fps, settings.outgoing, settings.proportional),
-            whip_in_curve(in_clip.hidden, in_clip.length, in_clip.last_source_frame, fps, settings.incoming, settings.proportional),
+            whip_out_curve(out_clip.hidden, out_clip.length, out_clip.last_source_frame, fps, settings.outgoing),
+            whip_in_curve(in_clip.hidden, in_clip.length, in_clip.last_source_frame, fps, settings.incoming),
             settings,
         )
 
