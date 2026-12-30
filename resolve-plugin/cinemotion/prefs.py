@@ -16,6 +16,8 @@ DEFAULT_PREFS = {
     "tab": 0,
     "ramp": [0, 0, 0, 0],
     "ramp_in_place": True,
+    "ramp_whole_clip": False,
+    "ramp_whole": [0, 0, 0, 0],
 }
 
 PREFS_PATH = os.path.join(os.path.expanduser("~"), ".cinemotion-prefs.json")
@@ -39,10 +41,12 @@ def load_prefs(path=None):
     prefs["preview"] = bool(prefs.get("preview"))
     prefs["append"] = bool(prefs.get("append", True))
     prefs["tab"] = int(prefs.get("tab") or 0)
-    ramp = prefs.get("ramp")
-    valid = isinstance(ramp, list) and len(ramp) == 4 and all(type(value) is int for value in ramp)
-    prefs["ramp"] = list(ramp) if valid else [0, 0, 0, 0]
+    for key in ("ramp", "ramp_whole"):
+        ramp = prefs.get(key)
+        valid = isinstance(ramp, list) and len(ramp) == 4 and all(type(value) is int for value in ramp)
+        prefs[key] = list(ramp) if valid else [0, 0, 0, 0]
     prefs["ramp_in_place"] = bool(prefs.get("ramp_in_place", True))
+    prefs["ramp_whole_clip"] = bool(prefs.get("ramp_whole_clip", False))
     prefs["model"] = str(prefs.get("model") or "kling-4.0")
     prefs["mode"] = str(prefs.get("mode") or "pro")
     prefs["resolution"] = str(prefs.get("resolution") or "1080p")

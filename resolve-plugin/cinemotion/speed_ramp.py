@@ -37,6 +37,18 @@ IN_EASE = 21.5
 IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
 
+# "Use whole clip": everything on the timeline plays, squeezed into a few frames.
+# Based on a pair Joe built by hand from 15 s and 22 s clips. The first clip's
+# ease only becomes visible about 18 frames before its keyframe, so 54 frames
+# give the 1.5 seconds of normal speed he wants before the whip. The second
+# clip settles about 21 frames after its keyframe, so 69 frames end it with
+# 2 seconds at normal speed, enough to trim.
+WHOLE_BURST = 4
+WHOLE_OUT_NORMAL = 54
+WHOLE_OUT_EASE = 30.5
+WHOLE_IN_NORMAL = 69
+WHOLE_IN_EASE = 21.9
+
 FRAME_OPTIONS = {"outputType": "encodedString", "encodedImageFormat": "png", "maxDimension": 320}
 PLAYHEAD_ATTEMPTS = 10
 PLAYHEAD_WAIT = 0.1
@@ -58,6 +70,7 @@ NO_HANDLES = (0.0, 0.0, 0.0, 0.0)
 _CLIP_RE = re.compile(r"<Sm2TiVideoClip\b.*?</Sm2TiVideoClip>", re.S)
 _NAME_RE = re.compile(r"<Name>([^<]*)</Name>")
 _START_RE = re.compile(r"<Start>(-?\d+)</Start>")
+_DURATION_RE = re.compile(r"<Duration>\d+</Duration>")
 _ID_RE = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 # Parts of a DRT that change on every export: IDs, save times, and grades, which
 # Resolve compresses differently each time.
@@ -90,6 +103,7 @@ class Adjust:
 class WhipSettings:
     outgoing: Adjust = Adjust()
     incoming: Adjust = Adjust()
+    whole_clip: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +117,7 @@ class Curve:
     used: Adjust = Adjust()
     position_range: tuple = (0, 0)
     ease_range: tuple = (0, 0)
+    length: int = 0  # New length on the timeline; 0 leaves it alone.
 
 
 @dataclass(frozen=True)
@@ -136,12 +151,22 @@ class WhipPlan:
     settings: WhipSettings = WhipSettings()
 
     @property
+    def result(self):
+        """Both clips as (name, start, length) once ramped. The first stays put."""
+        first = self.out_curve.length or self.out_clip.length
+        return (
+            (self.out_clip.name, self.out_clip.start, first),
+            (self.in_clip.name, self.out_clip.start + first, self.in_curve.length or self.in_clip.length),
+        )
+
+    @property
     def warnings(self):
         found = []
         for clip, curve in ((self.out_clip, self.out_curve), (self.in_clip, self.in_curve)):
             if curve.soft:
+                problem = "is short" if self.settings.whole_clip else "has little spare footage"
                 found.append(
-                    f"{clip.name} has little spare footage, so its ramp only reaches about {curve.percent}%. "
+                    f"{clip.name} {problem}, so its ramp only reaches about {curve.percent}%. "
                     "Use a clip of 5 seconds or more for a full whip."
                 )
         return found
@@ -228,6 +253,63 @@ def whip_in_curve(hidden, length, last_source, fps=BASE_FPS, adjust=Adjust()):
     points.append((hidden + length, hidden + burst_source + normal, NO_HANDLES))
     soft = burst_source < IN_SOFT_SOURCE * scale
     return Curve(tuple(points), percent, soft, round(ease), used, position_range, ease_range)
+
+
+def _whole_parts(length, normal, tail, default_ease, soft_source, side, scale, adjust):
+    """Frames for a clip squeezed into a burst plus ``normal`` frames at 100%.
+
+    Here the position setting changes the frames at 100%, and with them how
+    long the finished clip is.
+    """
+    burst = max(1, round(WHOLE_BURST * scale))
+    default, minimum = round(normal * scale), round(MIN_NORMAL * scale)
+    room = length - tail - 2 * burst  # The burst has to be faster than 100%.
+    if default > room:
+        raise SpeedRampError(f"The {side} clip is too short for this. Turn off Use whole clips")
+    position_range = (minimum - default, room - default)
+    position = _clamp(adjust.position, *position_range)
+    normal = default + position
+    base = min(default_ease * scale, normal)
+    ease_range = (min(0, math.ceil(1 - base)), max(0, math.floor(normal - base)))
+    ease = _clamp(adjust.ease, *ease_range)
+    source = length - normal - tail
+    return burst, normal, source, base + ease, dict(
+        percent=round(source / burst * 100),
+        soft=source < soft_source * scale,
+        ease=round(base + ease),
+        used=Adjust(position, ease),
+        position_range=position_range,
+        ease_range=ease_range,
+        length=burst + normal + tail,
+    )
+
+
+def whole_out_curve(hidden, length, fps=BASE_FPS, adjust=Adjust()):
+    """100%, then the rest of the clip in one burst, then a frame at 100%."""
+    scale = _scale(fps)
+    tail = max(1, round(OUT_TAIL * scale))
+    burst, normal, source, ease, details = _whole_parts(
+        length, WHOLE_OUT_NORMAL, tail, WHOLE_OUT_EASE, OUT_SOFT_SOURCE, "outgoing", scale, adjust
+    )
+    key = hidden + normal
+    return Curve(points=(
+        (0, 0, None),
+        (key, key, (-ease, -ease, burst, source)),
+        (key + burst, key + source, NO_HANDLES),
+        (key + burst + tail, key + source + tail, NO_HANDLES),
+    ), **details)
+
+
+def whole_in_curve(hidden, length, fps=BASE_FPS, adjust=Adjust()):
+    """Most of the clip in one burst, then ease down to 100%."""
+    burst, normal, source, ease, details = _whole_parts(
+        length, WHOLE_IN_NORMAL, 0, WHOLE_IN_EASE, IN_SOFT_SOURCE, "incoming", _scale(fps), adjust
+    )
+    start = ((0, 0, None),) + (((hidden, hidden, NO_HANDLES),) if hidden else ())
+    return Curve(points=start + (
+        (hidden + burst, hidden + source, (-burst, -source, ease, ease)),
+        (hidden + burst + normal, hidden + length, NO_HANDLES),
+    ), **details)
 
 
 # --- DRT curve format ---------------------------------------------------------
@@ -332,8 +414,22 @@ def read_timemaps(path):
     return found
 
 
-def patch_drt(source, dest, curves, fps):
-    """Copy a DRT, replacing the curves of ``{(clip name, start frame): Curve}``."""
+def moved_layout(layout, moves):
+    """What ``SpeedRamper._layout`` should return after the moves."""
+    changed = []
+    for kind, track, item_type, name, start, length in layout:
+        if kind == "video" and item_type != "transition":
+            start, length = moves.get((name, start), (start, length))
+        changed.append((kind, track, item_type, name, start, length))
+    return changed
+
+
+def patch_drt(source, dest, curves, fps, moves=None):
+    """Copy a DRT, replacing the curves of ``{(clip name, start frame): Curve}``.
+
+    ``moves`` gives clips a new ``(start, length)``, by the same key.
+    """
+    moves = moves or {}
     existing = read_timemaps(source)
     for key in curves:
         blobs = existing.get(key, [])
@@ -349,7 +445,12 @@ def patch_drt(source, dest, curves, fps):
             return xml
         plain = bytes.fromhex(_TIMEMAP_RE.search(xml).group(1))
         blob = encode_timemap(curve.points, fps, plain_source_end(plain)).hex()
-        return _TIMEMAP_RE.sub(f"<MediaTimemapBA>{blob}</MediaTimemapBA>", xml, count=1)
+        xml = _TIMEMAP_RE.sub(f"<MediaTimemapBA>{blob}</MediaTimemapBA>", xml, count=1)
+        if _clip_key(match.group(0)) in moves:
+            start, length = moves[_clip_key(match.group(0))]
+            xml = _START_RE.sub(f"<Start>{start}</Start>", xml, count=1)
+            xml = _DURATION_RE.sub(f"<Duration>{length}</Duration>", xml, count=1)
+        return xml
 
     with zipfile.ZipFile(source) as archive, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
         sequences = set(_sequence_names(archive))
@@ -432,12 +533,32 @@ class SpeedRamper:
 
     def plan(self, cut, timeline=None, settings=WhipSettings()):
         """Check both clips and work out their ramps without changing anything."""
-        fps = self.timeline_fps(timeline or self.timeline())
+        timeline = timeline or self.timeline()
+        fps = self.timeline_fps(timeline)
+        if settings.whole_clip and self.touches_transition(cut, timeline):
+            raise SpeedRampError("One of these clips has a transition, which would be lost. Turn off Use whole clips")
         out_clip, in_clip = self.clip_info(cut.outgoing, fps), self.clip_info(cut.incoming, fps)
         return self.plan_clips(cut, out_clip, in_clip, fps, settings)
 
     @staticmethod
+    def touches_transition(cut, timeline):
+        first, last = cut.outgoing.GetStart(), cut.incoming.GetEnd()
+        return any(
+            item.GetType() == "transition" and item.GetStart() <= last and item.GetEnd() >= first
+            for item in timeline.GetItemListInTrack("video", cut.track) or []
+        )
+
+    @staticmethod
     def plan_clips(cut, out_clip, in_clip, fps, settings=WhipSettings()):
+        if settings.whole_clip:
+            return WhipPlan(
+                cut,
+                out_clip,
+                in_clip,
+                whole_out_curve(out_clip.hidden, out_clip.length, fps, settings.outgoing),
+                whole_in_curve(in_clip.hidden, in_clip.length, fps, settings.incoming),
+                settings,
+            )
         return WhipPlan(
             cut,
             out_clip,
@@ -472,13 +593,24 @@ class SpeedRamper:
         if not timeline.Export(path, self.resolve.EXPORT_DRT, self.resolve.EXPORT_NONE) or not os.path.isfile(path):
             raise SpeedRampError("Resolve could not export the timeline")
 
-    def _verify(self, original_layout, created, curves, folder):
-        if self._layout(created) != original_layout:
+    @staticmethod
+    def _moves(plans):
+        """Clips that a plan moves or shortens, as {key: (new start, new length)}."""
+        moves = {}
+        for plan in plans:
+            for clip, (_, start, length) in zip((plan.out_clip, plan.in_clip), plan.result):
+                if (start, length) != (clip.start, clip.length):
+                    moves[(clip.name, clip.start)] = (start, length)
+        return moves
+
+    def _verify(self, expected_layout, created, curves, folder, moves):
+        if self._layout(created) != expected_layout:
             raise SpeedRampError("The new timeline did not match the original")
         path = os.path.join(folder, "check.drt")
         self._export(created, path)
         saved = read_timemaps(path)
         for key in curves:
+            key = (key[0], moves.get(key, key[1:])[0])
             if [timemap_mode(blob) for blob in saved.get(key, [])] != [MODE_RETIME_SPEED]:
                 raise SpeedRampError(f"Resolve did not keep the eased ramp on {key[0]}")
 
@@ -563,7 +695,7 @@ class SpeedRamper:
         ``source_timeline`` builds from another timeline than the open one.
         """
         plans = list(plans)
-        curves = self._curves(plans)
+        curves, moves = self._curves(plans), self._moves(plans)
 
         viewed = self.timeline()
         original = source_timeline or viewed
@@ -580,14 +712,14 @@ class SpeedRamper:
         try:
             source, patched = os.path.join(folder, "source.drt"), os.path.join(folder, "whip.drt")
             self._export(original, source)
-            patch_drt(source, patched, curves, fps)
+            patch_drt(source, patched, curves, fps, moves)
             created = self.media_pool.ImportTimelineFromFile(patched)
             if not created:
                 raise SpeedRampError("Resolve could not import the new timeline")
             if created.GetUniqueId() in known:
                 created = None
                 raise SpeedRampError("Resolve did not create a new timeline")
-            self._verify(layout, created, curves, folder)
+            self._verify(moved_layout(layout, moves), created, curves, folder, moves)
             name = self._new_name(original_name)
             if not created.SetName(name):
                 name = created.GetName()

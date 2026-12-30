@@ -14,9 +14,9 @@ from cinemotion.resolve_bridge import ResolveBridge
 PLAIN = "024014000000000000"
 
 
-def clip_xml(name, start, blob=PLAIN):
+def clip_xml(name, start, blob=PLAIN, length=48):
     return (
-        f'<Sm2TiVideoClip DbId="x"><Name>{name}</Name><Start>{start}</Start>'
+        f'<Sm2TiVideoClip DbId="x"><Name>{name}</Name><Start>{start}</Start><Duration>{length}</Duration>'
         f"<MediaTimemapBA>{blob}</MediaTimemapBA><pVer><Name>Version 1</Name></pVer></Sm2TiVideoClip>"
     )
 
@@ -106,6 +106,51 @@ class CurveTests(unittest.TestCase):
         curve = sr.whip_out_curve(0, 60, 150, 30)
         self.assertEqual(curve.percent, round(curve.points[2][1] - curve.points[1][1]) * 100 // 8)
         self.assertEqual(curve.points[-1][0], 60)
+
+
+class WholeClipTests(unittest.TestCase):
+    """The numbers come from a 15 s and a 22 s clip Joe ramped by hand."""
+
+    def test_first_clip_matches_joe_with_a_longer_start(self):
+        self.assertEqual(sr.whole_out_curve(3093, 352).length, 59)
+        curve = sr.whole_out_curve(3093, 352, 24, sr.Adjust(position=-22))
+        self.assertEqual(curve.points, (
+            (0, 0, None),
+            (3125, 3125, (-30.5, -30.5, 4, 319)),
+            (3129, 3444, sr.NO_HANDLES),
+            (3130, 3445, sr.NO_HANDLES),
+        ))
+        self.assertEqual((curve.length, curve.percent, curve.soft), (37, 7975, False))
+
+    def test_second_clip_matches_joe_with_a_longer_end(self):
+        self.assertEqual(sr.whole_in_curve(0, 522).length, 73)
+        curve = sr.whole_in_curve(0, 522, 24, sr.Adjust(position=-38))
+        self.assertEqual(curve.points, ((0, 0, None), (4, 491, (-4, -491, 21.9, 21.9)), (35, 522, sr.NO_HANDLES)))
+        self.assertEqual((curve.length, curve.percent), (35, 12275))
+
+    def test_speed_follows_length_and_all_footage_plays(self):
+        for make in (sr.whole_out_curve, sr.whole_in_curve):
+            curves = [make(100, length) for length in (120, 240, 480)]
+            self.assertEqual(len({curve.length for curve in curves}), 1)
+            self.assertEqual([curve.points[-1][1] for curve in curves], [220, 340, 580])
+            self.assertLess(curves[0].percent, curves[1].percent)
+            self.assertLess(curves[1].percent, curves[2].percent)
+
+    def test_position_changes_the_finished_length(self):
+        self.assertEqual(sr.whole_out_curve(0, 240, 24, sr.Adjust(position=10)).length, 69)
+        self.assertEqual(sr.whole_in_curve(0, 240, 24, sr.Adjust(position=-10)).length, 63)
+        limited = sr.whole_in_curve(0, 240, 24, sr.Adjust(-99, -99))
+        self.assertEqual((limited.length, limited.points[1][2][2]), (10, 1))
+
+    def test_30_fps_keeps_the_same_seconds(self):
+        self.assertEqual(sr.whole_out_curve(0, 300, 30).length, 74)
+
+    def test_short_clips(self):
+        self.assertTrue(sr.whole_out_curve(0, 80).soft)
+        with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
+            sr.whole_out_curve(0, 60)
+        with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
+            sr.whole_in_curve(0, 76)
 
 
 class FormatTests(unittest.TestCase):

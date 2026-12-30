@@ -27,9 +27,9 @@ def format_frames(value):
     return f"{value:+d}" if value else "0"
 
 
-def settings_from_values(values):
+def settings_from_values(values, whole_clip=False):
     out_position, out_ease, in_position, in_ease = values
-    return WhipSettings(Adjust(out_position, out_ease), Adjust(in_position, in_ease))
+    return WhipSettings(Adjust(out_position, out_ease), Adjust(in_position, in_ease), whole_clip)
 
 
 def settings_text(settings):
@@ -38,6 +38,8 @@ def settings_text(settings):
     for side, adjust in (("first", settings.outgoing), ("second", settings.incoming)):
         if adjust != Adjust():
             parts.append(f"{side} {format_frames(adjust.position)} / {format_frames(adjust.ease)}")
+    if settings.whole_clip:
+        parts.insert(0, "whole clips")
     return f"  [{', '.join(parts)}]" if parts else ""
 
 
@@ -47,6 +49,7 @@ class ListedCut:
     label: str
     clips: set
     settings: WhipSettings
+    now: tuple = None  # Where the cut is in the whip timeline.
 
 
 @dataclass
@@ -113,6 +116,11 @@ class RampPanel:
             f"First clip: up to about {out.percent}%, {out.ease}-frame ease.  "
             f"Second clip: from about {into.percent}%, {into.ease}-frame ease.",
         ]
+        if plan.settings.whole_clip:
+            lines.append(
+                f"Whole clips: {plan.out_clip.length} and {plan.in_clip.length} frames "
+                f"become {out.length} and {into.length}. Keyframe changes these lengths."
+            )
         return lines + self._limits(plan) + [f"Warning: {warning}" for warning in plan.warnings]
 
     def _nearest(self):
@@ -144,7 +152,7 @@ class RampPanel:
             return None
         nearest = self._key(ramper.nearest_cut(timeline))
         for saved in self._last.cuts:
-            if saved.key == nearest:
+            if saved.now == nearest:
                 again = ListedCut(saved.key, saved.label, saved.clips, self.settings)
                 plan = self._replan(ramper, original, [again])[0]
                 return f"{self._describe(ramper, original, plan)}\nClick Redo Whip to use these settings."
@@ -232,6 +240,8 @@ class RampPanel:
     def _remember(self, ramper, original, result, cuts):
         created_id = result.timeline.GetUniqueId()
         fingerprint = ramper.fingerprint(result.timeline)
+        for saved, plan in zip(cuts, result.plans):
+            saved.now = (plan.cut.track, plan.result[1][1])
         self._last = LastRun(original.GetUniqueId(), created_id, fingerprint, cuts, result.media)
         self._timeline_id, self._cuts, self._shown = created_id, [], None
 
@@ -277,6 +287,15 @@ class RampPanel:
             "To adjust handles: Edit page, select the whip, then Clip > Decompose in Place.",
             f"Backup: {run.backup}, in the {BACKUP_BIN} bin.",
         ]
+        if any(plan.settings.whole_clip for plan in plans):
+            lines.append("Later clips did not move, so there is a gap after the whip.")
+            # The clips shrank, so the playhead may now be in that gap.
+            timeline = ramper.timeline()
+            playhead = ramper.bridge.playhead_frame(timeline)
+            whip = min(run.whips, key=lambda whip: abs(whip.cut - playhead))
+            start_timecode = _call(timeline, "GetStartTimecode") or "01:00:00:00"
+            offset = whip.cut - int(timeline.GetStartFrame())
+            _call(timeline, "SetCurrentTimecode", frames_to_timecode(offset, run.fps, start_timecode))
         if run.unlinked:
             lines.append("The clips' audio stayed in place but is no longer linked to them.")
         return "\n".join(lines)
@@ -289,11 +308,6 @@ class RampPanel:
             return False
         self._confirmed = None
         return True
-
-    def _tidy(self):
-        for run in [run for run in self._runs if not run.whips]:
-            InPlaceRamper.forget(run)
-            self._runs.remove(run)
 
     def close(self):
         """Drop the saved timelines used by Redo."""
@@ -311,10 +325,8 @@ class RampPanel:
             label = self._placed_label(timeline, run, whip)
             if not self._confirm(ramper, timeline, whip):
                 return f"{label}\nYou changed this whip. Click Redo Whip again to replace it, including your changes."
-            try:
-                plan = ramper.redo_in_place(run, whip, self.settings)
-            finally:
-                self._tidy()
+            plan = ramper.redo_in_place(run, whip, self.settings)
+            label = self._placed_label(timeline, run, whip)
             return "\n".join([f"Redid {label}", *self._details(plan)])
         return self._redo_timeline(ramper)
 
@@ -329,7 +341,7 @@ class RampPanel:
             raise SpeedRampError(f"Open {previous.GetName()} first, then click Redo Whip")
         view = ramper.view()
         playhead = ramper.bridge.playhead_frame(previous)
-        chosen = min(last.cuts, key=lambda saved: abs(saved.key[1] - playhead))
+        chosen = min(last.cuts, key=lambda saved: abs(saved.now[1] - playhead))
         cuts = [
             ListedCut(saved.key, saved.label, saved.clips, self.settings if saved is chosen else saved.settings)
             for saved in last.cuts

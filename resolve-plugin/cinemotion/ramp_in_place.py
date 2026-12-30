@@ -19,7 +19,7 @@ import tempfile
 from dataclasses import dataclass, field
 
 from .resolve_bridge import _call
-from .speed_ramp import FRAME_OPTIONS, SpeedRampError, SpeedRamper, patch_drt
+from .speed_ramp import FRAME_OPTIONS, SpeedRampError, SpeedRamper, moved_layout, patch_drt
 
 WHIP_BIN = "CineMotion Whips"
 BACKUP_BIN = "Whip Backups"
@@ -28,21 +28,31 @@ LOOK_SAMPLES = 8
 RESTORED_ATTRIBUTES = {"allVideoAttributes": True, "allClipAttributes": True}
 
 
+def _span(clips):
+    """First frame and end of neighboring (name, start, length) clips."""
+    return clips[0][1], clips[-1][1] + clips[-1][2]
+
+
 @dataclass
 class PlacedWhip:
-    """One whip on the user's timeline, with frames counted from its start."""
+    """One whip on the user's timeline. Clips are (name, start, length)."""
 
     track: int
-    start: int
-    clips: tuple
+    originals: tuple
+    clips: tuple  # As they are in the version placed last.
     name: str
     infos: tuple
     settings: object
-    placed: dict = field(default_factory=dict)  # compound id -> look, for each version placed
+    placed: dict = field(default_factory=dict)  # compound id -> (look, clips), for each version placed
+
+    @property
+    def start(self):
+        return self.clips[0][1]
 
     @property
     def length(self):
-        return sum(length for _, _, length in self.clips)
+        first, last = _span(self.clips)
+        return last - first
 
     @property
     def cut(self):
@@ -67,8 +77,11 @@ class InPlaceRamper(SpeedRamper):
 
     def check_cut(self, cut, timeline):
         """Refuse clips this method could damage."""
-        clips = (cut.outgoing, cut.incoming)
-        for item in clips:
+        if timeline.GetName().endswith(BACKUP_SUFFIX):
+            raise SpeedRampError(
+                f"This is a backup copy. Open {timeline.GetName()[:-len(BACKUP_SUFFIX)]} first, or rename this timeline"
+            )
+        for item in (cut.outgoing, cut.incoming):
             kind = str((_call(item.GetMediaPoolItem(), "GetClipProperty") or {}).get("Type") or "")
             if kind == "Compound":
                 raise SpeedRampError(
@@ -76,13 +89,11 @@ class InPlaceRamper(SpeedRamper):
                 )
         if _call(timeline, "GetIsTrackLocked", "video", cut.track):
             raise SpeedRampError(f"Video track {cut.track} is locked. Unlock it first")
-        first, last = clips[0].GetStart(), clips[1].GetEnd()
-        for item in timeline.GetItemListInTrack("video", cut.track) or []:
-            if item.GetType() == "transition" and item.GetStart() <= last and item.GetEnd() >= first:
-                raise SpeedRampError(
-                    "One of these clips has a transition, which would be lost. "
-                    "Turn off Keep on This Timeline to add the whip in a new timeline instead"
-                )
+        if self.touches_transition(cut, timeline):
+            raise SpeedRampError(
+                "One of these clips has a transition, which would be lost. "
+                "Turn off Keep on this timeline to add the whip in a new timeline instead"
+            )
 
     # --- Finding things ---------------------------------------------------
 
@@ -93,18 +104,30 @@ class InPlaceRamper(SpeedRamper):
                 return item
         return None
 
-    def _clips_of(self, timeline, whip):
-        found = [self._item_at(timeline, whip.track, *clip) for clip in whip.clips]
+    def _clips_of(self, timeline, track, clips):
+        found = [self._item_at(timeline, track, *clip) for clip in clips]
         return found if all(found) else None
 
-    def _placed_items(self, timeline, whip):
-        """The whip as one compound clip, or as two clips once decomposed."""
+    def _placed_version(self, timeline, whip):
+        """The whip's (items, clips) as they are now, or None.
+
+        It is one compound clip, or two clips once decomposed.
+        """
         for item in timeline.GetItemListInTrack("video", whip.track) or []:
             media = _call(item, "GetMediaPoolItem")
-            if media and _call(media, "GetUniqueId") in whip.placed:
-                if (int(item.GetStart()), int(item.GetDuration())) == (whip.start, whip.length):
-                    return [item]
-        return self._clips_of(timeline, whip)
+            placed = whip.placed.get(_call(media, "GetUniqueId")) if media else None
+            if placed and (int(item.GetStart()), int(item.GetEnd())) == _span(placed[1]):
+                return [item], placed[1]
+        for _, clips in reversed(list(whip.placed.values())):
+            items = self._clips_of(timeline, whip.track, clips)
+            # Without their ramps these are the original clips, after Command-Z.
+            if items and any(self._has_ramp(item) for item in items):
+                return items, clips
+        return None
+
+    @staticmethod
+    def _has_ramp(item):
+        return abs(float((_call(item, "GetSpeed") or {}).get("Percentage", 100.0)) - 100.0) > 0.01
 
     def _bin(self, name):
         root = self.media_pool.GetRootFolder()
@@ -116,14 +139,15 @@ class InPlaceRamper(SpeedRamper):
             raise SpeedRampError(f"Could not create the {name} bin")
         return folder
 
-    def look(self, timeline, whip):
-        """Hash of rendered frames across the whip, to notice user changes."""
-        offset = whip.start - int(timeline.GetStartFrame())
-        frames = {offset + round(step * (whip.length - 1) / (LOOK_SAMPLES - 1)) for step in range(LOOK_SAMPLES)}
-        frames |= {offset + whip.cut - whip.start + step for step in (-3, -2, 1, 2)}
+    def look(self, timeline, clips):
+        """Hash of rendered frames across the clips, to notice user changes."""
+        first, last = _span(clips)
+        zero, length, cut = int(timeline.GetStartFrame()), last - first, clips[1][1]
+        frames = {first + round(step * (length - 1) / (LOOK_SAMPLES - 1)) for step in range(LOOK_SAMPLES)}
+        frames |= {cut + step for step in (-3, -2, 1, 2)}
         digest = hashlib.sha256()
         for frame in sorted(frames):
-            image = timeline.ExportFrame(frame, dict(FRAME_OPTIONS))
+            image = timeline.ExportFrame(frame - zero, dict(FRAME_OPTIONS))
             if not image.get("success"):
                 raise SpeedRampError("Resolve could not render the whip for checking")
             digest.update(image["data"].encode("ascii"))
@@ -156,31 +180,33 @@ class InPlaceRamper(SpeedRamper):
             raise SpeedRampError("The temporary timeline did not match yours")
         return timeline, extra
 
-    def build(self, source, layout, curves, whips, fps):
-        """Make one compound clip per whip; returns [(media item, look)]."""
+    def build(self, source, layout, plans, names, fps):
+        """Make one compound clip per plan; returns [(media item, look, clips)]."""
+        curves, moves = self._curves(plans), self._moves(plans)
+        layout = moved_layout(layout, moves)
         folder = tempfile.mkdtemp(prefix="cinemotion-ramp-")
         temporary, extra, built = None, [], []
         try:
             path = os.path.join(folder, "whip.drt")
-            patch_drt(source, path, curves, fps)
+            patch_drt(source, path, curves, fps, moves)
             temporary, extra = self._import_temporary(path, layout)
-            self._verify(layout, temporary, curves, folder)
+            self._verify(layout, temporary, curves, folder, moves)
             self._make_current(temporary)
-            for whip in whips:
-                look = self.look(temporary, whip)
-                clips = self._clips_of(temporary, whip)
-                if not clips:
+            for (track, name), plan in zip(names, plans):
+                look = self.look(temporary, plan.result)
+                items = self._clips_of(temporary, track, plan.result)
+                if not items:
                     raise SpeedRampError("The temporary timeline is missing a clip")
-                self._unlink(temporary, clips)
-                compound = temporary.CreateCompoundClip(clips, {"name": whip.name})
+                self._unlink(temporary, items)
+                compound = temporary.CreateCompoundClip(items, {"name": name})
                 media = _call(compound, "GetMediaPoolItem")
                 if not media:
                     raise SpeedRampError("Resolve could not combine the whip clips")
-                built.append((media, look))
+                built.append((media, look, plan.result))
             return built
         except Exception:
             if temporary:
-                self.remove(temporary, extra + [media for media, _ in built])
+                self.remove(temporary, extra + [version[0] for version in built])
                 temporary = None
             raise
         finally:
@@ -190,38 +216,45 @@ class InPlaceRamper(SpeedRamper):
 
     # --- Changing the user's timeline -------------------------------------
 
-    def _others(self, timeline, whips):
-        """Layout of everything except the given whips."""
-        spans = {(whip.track, whip.start, whip.start + whip.length) for whip in whips}
+    def _others(self, timeline, spans):
+        """Layout of everything outside the given (track, first, end) spans."""
         return [
             entry for entry in self._layout(timeline)
             if not (entry[0] == "video" and any(
-                entry[1] == track and first <= entry[4] < last for track, first, last in spans
+                entry[1] == track and first <= entry[4] < end for track, first, end in spans
             ))
         ]
 
-    def _swap_in(self, timeline, whip, items, media, look):
-        self._unlink(timeline, items)
-        if not timeline.DeleteClips(list(items), False):
-            raise SpeedRampError("Resolve could not take out the original clips")
+    def _place(self, timeline, whip, media, clips):
+        first, end = _span(clips)
         placed = self.media_pool.AppendToTimeline([{
             "mediaPoolItem": media,
             "startFrame": 0,
-            "endFrame": whip.length,
+            "endFrame": end - first,
             "trackIndex": whip.track,
-            "recordFrame": whip.start,
+            "recordFrame": first,
             "mediaType": 1,
         }])
         if not placed or not placed[0]:
             raise SpeedRampError("Resolve could not place the whip")
-        whip.placed[media.GetUniqueId()] = look
-        if not self._placed_items(timeline, whip) or self.look(timeline, whip) != look:
-            raise SpeedRampError("The placed whip did not match")
+        if (int(placed[0].GetStart()), int(placed[0].GetEnd())) != (first, end):
+            raise SpeedRampError("The whip was placed on the wrong frame")
 
-    def _clear_span(self, timeline, whip):
+    def _swap_in(self, timeline, whip, items, version):
+        media, look, clips = version
+        self._unlink(timeline, items)
+        if not timeline.DeleteClips(list(items), False):
+            raise SpeedRampError("Resolve could not take out the original clips")
+        self._place(timeline, whip, media, clips)
+        if self.look(timeline, clips) != look:
+            raise SpeedRampError("The placed whip did not match")
+        whip.placed[media.GetUniqueId()] = (look, clips)
+        whip.clips = clips
+
+    def _clear_span(self, timeline, track, span):
         items = [
-            item for item in timeline.GetItemListInTrack("video", whip.track) or []
-            if whip.start <= int(item.GetStart()) < whip.start + whip.length and item.GetType() != "transition"
+            item for item in timeline.GetItemListInTrack("video", track) or []
+            if span[0] <= int(item.GetStart()) < span[1] and item.GetType() != "transition"
         ]
         if items:
             self._unlink(timeline, items)
@@ -229,16 +262,15 @@ class InPlaceRamper(SpeedRamper):
 
     def restore_originals(self, timeline, run, whips):
         """Put the untouched clips back from the saved timeline."""
-        layout = run.layout
-        temporary, extra = self._import_temporary(run.source, layout)
+        temporary, extra = self._import_temporary(run.source, run.layout)
         try:
             for whip in whips:
                 self._make_current(temporary)
-                originals = self._clips_of(temporary, whip)
-                look = self.look(temporary, whip)
+                originals = self._clips_of(temporary, whip.track, whip.originals)
+                look = self.look(temporary, whip.originals)
                 self._make_current(timeline)
-                self._clear_span(timeline, whip)
-                for original, (name, start, length) in zip(originals, whip.clips):
+                self._clear_span(timeline, whip.track, _span(whip.originals))
+                for original, (name, start, length) in zip(originals, whip.originals):
                     first = int(original.GetSourceStartFrame())
                     placed = self.media_pool.AppendToTimeline([{
                         "mediaPoolItem": original.GetMediaPoolItem(),
@@ -254,7 +286,8 @@ class InPlaceRamper(SpeedRamper):
                     if placed[0].GetName() != name:
                         _call(placed[0], "SetName", name)
                     self._relink(timeline, placed[0], original)
-                if not self._clips_of(timeline, whip) or self.look(timeline, whip) != look:
+                restored = self._clips_of(timeline, whip.track, whip.originals)
+                if not restored or self.look(timeline, whip.originals) != look:
                     raise SpeedRampError("The restored clips do not look the same as before")
         finally:
             self._make_current(timeline)
@@ -293,24 +326,23 @@ class InPlaceRamper(SpeedRamper):
 
     def apply_in_place(self, plans):
         """Replace each planned pair with its whip on the open timeline."""
-        curves = self._curves(plans)
         timeline = self.timeline()
         for plan in plans:
             self.check_cut(plan.cut, timeline)
         view = self.view()
         fps = self.timeline_fps(timeline)
         layout = self._layout(timeline)
-        whips = [
-            PlacedWhip(
+        whips = []
+        for plan in plans:
+            originals = tuple((clip.name, clip.start, clip.length) for clip in (plan.out_clip, plan.in_clip))
+            whips.append(PlacedWhip(
                 plan.cut.track,
-                plan.out_clip.start,
-                tuple((clip.name, clip.start, clip.length) for clip in (plan.out_clip, plan.in_clip)),
+                originals,
+                originals,
                 f"Whip {plan.out_clip.name}",
                 (plan.out_clip, plan.in_clip),
                 plan.settings,
-            )
-            for plan in plans
-        ]
+            ))
         session = tempfile.mkdtemp(prefix="cinemotion-whip-")
         source = os.path.join(session, "source.drt")
         run = InPlaceRun(timeline.GetUniqueId(), timeline.GetName(), source, fps, whips, "")
@@ -320,13 +352,13 @@ class InPlaceRamper(SpeedRamper):
         )
         try:
             self._export(timeline, source)
-            built = self.build(source, layout, curves, whips, fps)
+            built = self.build(source, layout, plans, [(whip.track, whip.name) for whip in whips], fps)
             try:
                 run.backup = self._backup(timeline)
                 self._make_current(timeline)
-                self._replace(timeline, run, list(zip(whips, built)))
+                self._replace_originals(timeline, run, built)
             except Exception:
-                self._drop_unused([media for media, _ in built])
+                self._drop_unused([version[0] for version in built])
                 raise
         except Exception:
             shutil.rmtree(session, ignore_errors=True)
@@ -336,18 +368,19 @@ class InPlaceRamper(SpeedRamper):
         run.warnings = [warning for plan in plans for warning in plan.warnings]
         return run
 
-    def _replace(self, timeline, run, work):
+    def _replace_originals(self, timeline, run, built):
         """Swap whips in; on any failure put every original back."""
-        others = self._others(timeline, run.whips)
+        spans = [(whip.track, *_span(whip.originals)) for whip in run.whips]
+        others = self._others(timeline, spans)
         touched = []
         try:
-            for whip, (media, look) in work:
-                items = self._placed_items(timeline, whip)
+            for whip, version in zip(run.whips, built):
+                items = self._clips_of(timeline, whip.track, whip.originals)
                 if not items:
                     raise SpeedRampError("The clips moved while the whip was being built")
                 touched.append(whip)
-                self._swap_in(timeline, whip, items, media, look)
-            if self._others(timeline, run.whips) != others:
+                self._swap_in(timeline, whip, items, version)
+            if self._others(timeline, spans) != others:
                 raise SpeedRampError("Another clip moved while placing the whip")
         except Exception as error:
             if touched:
@@ -370,16 +403,12 @@ class InPlaceRamper(SpeedRamper):
 
     def present(self, timeline, whip):
         """False once the user has undone, moved or removed the whip."""
-        items = self._placed_items(timeline, whip) or []
-        if len(items) == 1:
-            return True
-        # Two clips are a decomposed whip only if they still have their ramps.
-        speeds = [float((_call(item, "GetSpeed") or {}).get("Percentage", 100.0)) for item in items]
-        return any(abs(speed - 100.0) > 0.01 for speed in speeds)
+        return self._placed_version(timeline, whip) is not None
 
     def changed(self, timeline, whip):
         """True when the user has altered a whip since it was placed."""
-        return self.look(timeline, whip) not in whip.placed.values()
+        _, clips = self._placed_version(timeline, whip)
+        return self.look(timeline, clips) not in [look for look, _ in whip.placed.values()]
 
     def _open_run(self, run):
         timeline = self.timeline()
@@ -395,23 +424,49 @@ class InPlaceRamper(SpeedRamper):
         """Rebuild one whip with new settings."""
         timeline = self._open_run(run)
         plan = self.replan(run, whip, settings)
+        items, clips = self._placed_version(timeline, whip)
+        first, end = _span(plan.result)
+        for item in timeline.GetItemListInTrack("video", whip.track) or []:
+            if item.GetStart() < end and item.GetEnd() > first and int(item.GetStart()) not in range(*_span(clips)):
+                raise SpeedRampError(
+                    f"The new whip is {end - first} frames long and would run into {item.GetName()}. Move that clip first"
+                )
         view = self.view()
         try:
-            built = self.build(run.source, run.layout, self._curves([plan]), [whip], run.fps)
+            version = self.build(run.source, run.layout, [plan], [(whip.track, whip.name)], run.fps)[0]
             self._make_current(timeline)
             try:
-                self._replace(timeline, run, [(whip, built[0])])
+                self._replace_whip(timeline, whip, version)
             except Exception:
-                # The originals are back, so this whip is no longer there.
-                run.whips.remove(whip)
-                raise
-            finally:
                 # Only the new one: Command-Z may still need the version it replaced.
-                self._drop_unused([built[0][0]])
+                self._drop_unused([version[0]])
+                raise
             whip.settings = settings
         finally:
             self.show(timeline, view)
         return plan
+
+    def _replace_whip(self, timeline, whip, version):
+        """Swap a new version in; on failure put the previous one back."""
+        items, clips = self._placed_version(timeline, whip)
+        span = (whip.track, clips[0][1], max(_span(clips)[1], _span(version[2])[1]))
+        others = self._others(timeline, [span])
+        try:
+            self._swap_in(timeline, whip, items, version)
+            if self._others(timeline, [span]) != others:
+                raise SpeedRampError("Another clip moved while placing the whip")
+        except Exception as error:
+            whip.placed.pop(version[0].GetUniqueId(), None)
+            self._clear_span(timeline, whip.track, span[1:])
+            whip.clips = clips
+            previous = [
+                media for media in _call(self._bin(WHIP_BIN), "GetClipList") or []
+                if whip.placed.get(_call(media, "GetUniqueId"), (None, None))[1] == clips
+            ]
+            if not previous:
+                raise SpeedRampError(f"{error}. Use Command-Z to get the whip back") from error
+            self._place(timeline, whip, previous[-1], clips)
+            raise SpeedRampError(f"{error}. The previous whip was put back") from error
 
     @staticmethod
     def forget(run):
