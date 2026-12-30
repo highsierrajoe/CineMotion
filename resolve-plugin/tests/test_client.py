@@ -4,7 +4,7 @@ import sys
 import unittest
 from io import BytesIO
 from unittest import mock
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
@@ -60,7 +60,7 @@ class CineMotionClientTests(unittest.TestCase):
 
     def test_backend_that_is_not_running_is_explained(self):
         client = CineMotionClient(backend_url="http://localhost:3001")
-        refused = urllib.error.URLError(ConnectionRefusedError(61, "Connection refused"))
+        refused = URLError(ConnectionRefusedError(61, "Connection refused"))
         with mock.patch("urllib.request.urlopen", side_effect=refused):
             with self.assertRaisesRegex(RuntimeError, "server is not running.*node server.js"):
                 client._backend("GET", "/health")
