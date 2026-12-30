@@ -38,9 +38,11 @@ IN_BURST_SOURCE = 68
 MIN_NORMAL = 6
 
 # "Use whole clip": everything on the timeline plays, squeezed into a few frames.
-# From the pair Joe built by hand (15 s and 22 s clips cut to 37 and 35 frames).
+# Based on a pair Joe built by hand from 15 s and 22 s clips. The first clip's
+# ease only becomes visible about 18 frames before its keyframe, so 54 frames
+# give the 1.5 seconds of normal speed he wants before the whip.
 WHOLE_BURST = 4
-WHOLE_OUT_NORMAL = 32
+WHOLE_OUT_NORMAL = 54
 WHOLE_OUT_EASE = 30.5
 WHOLE_IN_NORMAL = 31
 WHOLE_IN_EASE = 21.9

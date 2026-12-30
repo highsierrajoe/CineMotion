@@ -1475,6 +1475,7 @@ def build_ramps_page(ui):
                 _section_label(ui, "Cut"),
                 ui.Button({"ID": "RampCheck", "Text": "Use Nearest Cut", "Weight": 0}),
                 ui.Button({"ID": "RampAdd", "Text": "Add to List", "Weight": 0}),
+                ui.CheckBox({"ID": "RampWholeClip", "Text": "Use whole clips (for long, uncut clips)", "Checked": False, "Weight": 0}),
             ]),
             ui.Label({
                 "ID": "RampCut",
@@ -1525,10 +1526,7 @@ def build_ramps_page(ui):
             "MinimumSize": [0, 64],
             "StyleSheet": PLAIN_LABEL_STYLESHEET,
         }),
-        ui.HGroup({"Weight": 0, "Spacing": 16}, [
-            ui.CheckBox({"ID": "RampInPlace", "Text": "Keep on this timeline (off: new timeline)", "Checked": True, "Weight": 0}),
-            ui.CheckBox({"ID": "RampWholeClip", "Text": "Use whole clips (each becomes about 1.5 s)", "Checked": False, "Weight": 0}),
-        ]),
+        ui.CheckBox({"ID": "RampInPlace", "Text": "Keep on this timeline (off: put whips in a new timeline)", "Checked": True, "Weight": 0}),
         ui.HGroup({"Weight": 0}, [
             ui.Button({"ID": "RampApply", "Text": "Apply Whips", "StyleSheet": ACCENT_BUTTON}),
             ui.Button({"ID": "RampRedo", "Text": "Redo Whip"}),
@@ -1772,6 +1770,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         "batch_failed": [],
         "bins": [],
         "ramp": list(prefs.get("ramp") or [0, 0, 0, 0]),
+        "ramp_whole": list(prefs.get("ramp_whole") or [0, 0, 0, 0]),
     }
 
     def ramp_in_place():
@@ -1792,6 +1791,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
                 "output_bin": _line_text(_item(items, "BatchOutputBin"), "CineMotion"),
                 "tab": state["tab"],
                 "ramp": list(state["ramp"]),
+                "ramp_whole": list(state["ramp_whole"]),
                 "ramp_in_place": ramp_in_place(),
                 "ramp_whole_clip": ramp_whole_clip(),
             })
@@ -2738,15 +2738,20 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         set_widget_text(_item(items, target), message)
         set_text_edit(_item(items, "RampList"), ramp_panel.list_text())
 
+    def ramp_values_key():
+        # Keyframe means something else for whole clips, so each has its own values.
+        return "ramp_whole" if ramp_whole_clip() else "ramp"
+
     def show_ramp_settings():
-        ramp_panel.settings = settings_from_values(state["ramp"], ramp_whole_clip())
-        for field, value in zip(RAMP_FIELDS, state["ramp"]):
+        values = state[ramp_values_key()]
+        ramp_panel.settings = settings_from_values(values, ramp_whole_clip())
+        for field, value in zip(RAMP_FIELDS, values):
             set_widget_text(_item(items, field), format_frames(value))
 
     def change_ramp_settings(values):
         values = [parse_frames(format_frames(value)) for value in values]
-        changed = values != state["ramp"]
-        state["ramp"] = values
+        changed = values != state[ramp_values_key()]
+        state[ramp_values_key()] = values
         show_ramp_settings()
         if changed:
             persist()
@@ -2789,6 +2794,11 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
 
     def ramp_mode(_event=None):
         ramp_typed()
+        persist()
+        ramp_action(ramp_panel.check)
+
+    def ramp_whole_mode(_event=None):
+        show_ramp_settings()
         persist()
         ramp_action(ramp_panel.check)
 
@@ -2847,7 +2857,7 @@ def run_ui(resolve=None, fusion=None, bmd=None, app=None, fu=None, diagnostics=N
         ("RampApply", ramp_apply),
         ("RampRedo", ramp_redo),
         ("RampInPlace", ramp_mode),
-        ("RampWholeClip", ramp_mode),
+        ("RampWholeClip", ramp_whole_mode),
         ("RampReset", ramp_reset),
         *((f"{field}Down", ramp_step(index, -1)) for index, field in enumerate(RAMP_FIELDS)),
         *((f"{field}Up", ramp_step(index, 1)) for index, field in enumerate(RAMP_FIELDS)),

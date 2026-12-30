@@ -111,8 +111,9 @@ class CurveTests(unittest.TestCase):
 class WholeClipTests(unittest.TestCase):
     """The numbers come from a 15 s and a 22 s clip Joe ramped by hand."""
 
-    def test_first_clip_matches_joe(self):
-        curve = sr.whole_out_curve(3093, 352)
+    def test_first_clip_matches_joe_with_a_longer_start(self):
+        self.assertEqual(sr.whole_out_curve(3093, 352).length, 59)
+        curve = sr.whole_out_curve(3093, 352, 24, sr.Adjust(position=-22))
         self.assertEqual(curve.points, (
             (0, 0, None),
             (3125, 3125, (-30.5, -30.5, 4, 319)),
@@ -135,18 +136,18 @@ class WholeClipTests(unittest.TestCase):
             self.assertLess(curves[1].percent, curves[2].percent)
 
     def test_position_changes_the_finished_length(self):
-        self.assertEqual(sr.whole_out_curve(0, 240, 24, sr.Adjust(position=10)).length, 47)
+        self.assertEqual(sr.whole_out_curve(0, 240, 24, sr.Adjust(position=10)).length, 69)
         self.assertEqual(sr.whole_in_curve(0, 240, 24, sr.Adjust(position=-10)).length, 25)
         limited = sr.whole_in_curve(0, 240, 24, sr.Adjust(-99, -99))
         self.assertEqual((limited.length, limited.points[1][2][2]), (10, 1))
 
     def test_30_fps_keeps_the_same_seconds(self):
-        self.assertEqual(sr.whole_out_curve(0, 300, 30).length, 46)
+        self.assertEqual(sr.whole_out_curve(0, 300, 30).length, 74)
 
     def test_short_clips(self):
-        self.assertTrue(sr.whole_out_curve(0, 60).soft)
+        self.assertTrue(sr.whole_out_curve(0, 80).soft)
         with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
-            sr.whole_out_curve(0, 40)
+            sr.whole_out_curve(0, 60)
         with self.assertRaisesRegex(sr.SpeedRampError, "Turn off Use whole clips"):
             sr.whole_in_curve(0, 38)
 

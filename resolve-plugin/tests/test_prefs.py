@@ -27,6 +27,7 @@ class PrefsTests(unittest.TestCase):
             save_prefs({**DEFAULT_PREFS, "ramp": [2, -3, 0, 1]}, path)
             self.assertEqual(load_prefs(path)["ramp"], [2, -3, 0, 1])
             self.assertFalse(load_prefs(path)["ramp_whole_clip"])
+            self.assertEqual(load_prefs(path)["ramp_whole"], [0, 0, 0, 0])
             save_prefs({**DEFAULT_PREFS, "ramp_whole_clip": True}, path)
             self.assertTrue(load_prefs(path)["ramp_whole_clip"])
             save_prefs({**DEFAULT_PREFS, "ramp": [2, "x"]}, path)
